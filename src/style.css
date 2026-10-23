@@ -40,3 +40,74 @@ body {
 canvas {
   display: block;
 }
+
+.wager-dialog {
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 24px;
+  overflow: auto;
+  border: 2px solid #f97316;
+  border-radius: 12px;
+  background: #0f172a;
+  color: #fff;
+  font-family: system-ui, sans-serif;
+  text-align: center;
+}
+
+.wager-dialog::backdrop {
+  background: rgb(0 0 0 / 70%);
+}
+
+.wager-dialog h2 {
+  margin: 0 0 20px;
+  font-size: 28px;
+}
+
+.wager-car {
+  display: block;
+  max-width: 100%;
+  margin: 0 auto;
+  object-fit: contain;
+}
+
+.wager-stake {
+  margin: 20px 0;
+  font-size: 24px;
+}
+
+.wager-actions {
+  display: flex;
+  gap: 16px;
+}
+
+.wager-actions button {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: #334155;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.wager-actions button:first-child {
+  background: #0369a1;
+}
+
+.wager-actions button:hover {
+  filter: brightness(1.2);
+}
+
+.wager-actions button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+
+.wager-hint {
+  margin: 16px 0 0;
+  font-size: 14px;
+  color: #cbd5e1;
+}

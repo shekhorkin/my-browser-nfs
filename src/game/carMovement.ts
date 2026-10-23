@@ -1,4 +1,4 @@
-export const FRICTION = 110;
+import { FRICTION } from './balance/gameBalance';
 
 export function coast(speed: number, seconds: number, friction = FRICTION): { speed: number; distance: number } {
   // Трение замедляет машину до нуля в любом направлении.

@@ -1,0 +1,692 @@
+import Phaser from 'phaser';
+import { PlayerCar } from './PlayerCar';
+import { Brakes } from './Brakes';
+import { LaneChange } from './LaneChange';
+import { CutInResponse } from './CutInResponse';
+import { getCarSize, type TrafficSprite } from './carSprites';
+import { TRAFFIC_CAR_PROFILES, type CarPerformance } from './balance/trafficCarBalance';
+import {
+  ROAD_LANE_COUNT, CIVILIAN_TRAFFIC,
+  PIXELS_PER_METER, KMH_PER_MPS, OPEN_WORLD_MOVEMENT_SCALE,
+  TRAFFIC_MIN_KMH, TRAFFIC_MAX_KMH, TRAFFIC_CRUISE_MIN_SECONDS, TRAFFIC_CRUISE_MAX_SECONDS,
+  TRAFFIC_SPEED_TOLERANCE_KMH,
+  TRAFFIC_OFFSCREEN_SECONDS, TRAFFIC_INITIAL_SCREEN_RATIO, TRAFFIC_SPAWN_AHEAD_DISTANCE,
+  TRAFFIC_LANE_CHANGE_INTERVAL_SECONDS, TRAFFIC_LANE_CHANGE_SAFE_GAP, TRAFFIC_LANE_CHANGE_REACTION_SECONDS,
+  TRAFFIC_LANE_WISH_MIN_SECONDS, TRAFFIC_LANE_WISH_MAX_SECONDS, TRAFFIC_RANDOM_LANE_CHANGES_ENABLED,
+  TRAFFIC_OVERTAKE_GAP,
+  TRAFFIC_OVERTAKE_SAFETY_MARGIN, TRAFFIC_OVERTAKE_DISTANCE_OFFSET,
+  TRAFFIC_OVERTAKE_CHECK_MIN_DISTANCE, TRAFFIC_OVERTAKE_CHECK_EXTRA_SECONDS,
+  TRAFFIC_OVERTAKE_CHECK_INTERVAL_SECONDS, TRAFFIC_OVERTAKE_PREDICTION_STEPS,
+  TRAFFIC_FOLLOW_MIN_GAP, TRAFFIC_FOLLOW_ADJUST_SECONDS, TRAFFIC_REACTION_MISTAKE_CHANCE,
+  TRAFFIC_REACTION_DELAY_MIN_SECONDS, TRAFFIC_REACTION_DELAY_MAX_SECONDS,
+  OPEN_WORLD_FRICTION, OPEN_WORLD_BRAKE_FORCE, OPEN_WORLD_BRAKE_BUILDUP_SECONDS,
+  OPEN_WORLD_BRAKE_MIN_EFFICIENCY,
+  OPEN_WORLD_LANE_CHANGE_MIN_KMH, OPEN_WORLD_LANE_CHANGE_MIN_SECONDS, TRAFFIC_LANE_CHANGE_MIN_SECONDS,
+  OPEN_WORLD_RACE_ACCEPT_CHANCE, OPEN_WORLD_RACE_ACCEPT_BLINKS, OPEN_WORLD_RACE_REFUSE_BLINKS,
+  OPEN_WORLD_RACE_PREPARATION,
+} from './balance/gameBalance';
+
+export interface TrafficPlayerState {
+  x: number;
+  y: number;
+  speedX: number; // Скорость по миру с учётом OPEN_WORLD_MOVEMENT_SCALE.
+  length: number;
+  width: number;
+  angle: number;
+  occupiedLanes: readonly number[];
+  braking: boolean;
+  coasting?: boolean; // Игрок отпустил и газ, и тормоз.
+  brakeMultiplier?: number;
+}
+
+interface PassPlan {
+  direction: -1 | 1;
+  lanes: 1 | 2;
+  minimumGap: number;
+  startGap: number;
+}
+
+export interface TrafficSituation {
+  pass?: PassPlan;
+  speedLimit?: number;
+  needsGap?: boolean;
+  blocked?: boolean;
+}
+
+export class TrafficCar {
+  // Оба режима используют общий расчёт движения, торможения и безопасного обгона.
+  mode: 'traffic' | 'race' = 'traffic';
+  private car!: PlayerCar;
+  private laneChange!: LaneChange;
+  private brakes!: Brakes;
+  private desiredLane: number | null = null;
+  private laneWishRemaining = 0;
+  private laneRetryRemaining = 0;
+  private passPlans: PassPlan[] = [];
+  private passCheckRemaining = 0;
+  private passGapAtCheck = 0;
+  private passSpeed: number | null = null;
+  private activePass: PassPlan | null = null;
+  private lastPlayerBraking = false;
+  private lastPlayerLanes = '';
+  private reactionIncident = false;
+  private reactionDelayRemaining = 0;
+  private targetSpeed = 0;
+  private cruiseRemaining = 0;
+  private isCruising = false;
+  private offscreenElapsed = 0;
+  private vehicles: readonly TrafficPlayerState[] = [];
+  private leaderIndex = -1;
+  private isBraking = false;
+  private cutIn?: CutInResponse;
+  private refusedChallenge = false;
+  private performance!: CarPerformance;
+  private preparation: { align: boolean } | null = null;
+
+  constructor(
+    private readonly scene: Phaser.Scene, cameraLeft: number, screenWidth: number,
+    private readonly spawnLane?: number,
+    private readonly civilian?: { sprite: TrafficSprite; x: number }
+  ) {
+    this.spawn(civilian?.x ?? cameraLeft + screenWidth * TRAFFIC_INITIAL_SCREEN_RATIO);
+  }
+
+  get body(): Phaser.GameObjects.Image {
+    return this.car.body;
+  }
+
+  get isCivilian(): boolean {
+    return this.civilian !== undefined;
+  }
+
+  get hasExpired(): boolean {
+    return this.offscreenElapsed >= TRAFFIC_OFFSCREEN_SECONDS;
+  }
+
+  get maximumRaceKmh(): number {
+    return this.performance.maxKmh;
+  }
+
+  private get cruiseMaxKmh(): number {
+    return Math.min(this.performance.maxKmh, this.civilian ? CIVILIAN_TRAFFIC.maxKmh : TRAFFIC_MAX_KMH);
+  }
+
+  beginPreparation(): void {
+    if (this.preparation) return;
+    this.preparation = { align: false };
+    this.cutIn?.destroy();
+    this.cutIn = undefined;
+    this.car.setBoost();
+    this.offscreenElapsed = 0;
+    this.resetPassPlanning();
+    this.setPreparationSpeed(this.maximumRaceKmh);
+  }
+
+  setPreparationSpeed(kmh: number, align = false): void {
+    if (!this.preparation) return;
+    this.preparation.align = align;
+    this.targetSpeed = Phaser.Math.Clamp(kmh, 0, this.maximumRaceKmh) / KMH_PER_MPS * PIXELS_PER_METER;
+  }
+
+  startRace(): void {
+    if (!this.preparation || this.mode === 'race') return;
+    this.setPreparationSpeed(this.maximumRaceKmh);
+    this.mode = 'race';
+    this.cutIn = new CutInResponse(this.scene, this.car, this.laneChange, this.brakes);
+    this.resetPassPlanning();
+  }
+
+  finishRace(): void {
+    this.cutIn?.destroy();
+    this.cutIn = undefined;
+    this.mode = 'traffic';
+    this.preparation = null;
+    this.car.setBoost();
+    this.brakes.forceMultiplier = 1;
+    this.reactionIncident = false;
+    this.reactionDelayRemaining = 0;
+    this.offscreenElapsed = 0;
+    this.resetPassPlanning();
+    this.chooseTargetSpeed();
+    if (!this.civilian) this.cutIn = new CutInResponse(this.scene, this.car, this.laneChange, this.brakes);
+  }
+
+  get hasRefusedChallenge(): boolean {
+    return this.refusedChallenge;
+  }
+
+  get isReplyingToChallenge(): boolean {
+    return this.car.areMarkerLightsEnabled;
+  }
+
+  replyToChallenge(): boolean {
+    if (this.refusedChallenge) return false;
+    const accepted = Phaser.Math.FloatBetween(0, 1) < OPEN_WORLD_RACE_ACCEPT_CHANCE;
+    this.refusedChallenge = !accepted;
+    this.car.flashMarkerLights(accepted ? OPEN_WORLD_RACE_ACCEPT_BLINKS : OPEN_WORLD_RACE_REFUSE_BLINKS);
+    return accepted;
+  }
+
+  destroy(): void {
+    this.body.destroy();
+    this.cutIn?.destroy();
+  }
+
+  private get cutInPhase(): CutInResponse['phase'] {
+    return this.cutIn?.phase ?? null;
+  }
+
+  private get desiredSpeedMultiplier(): number {
+    return this.cutIn?.desiredSpeedMultiplier ?? 1;
+  }
+
+  private get drivingSpeedMultiplier(): number {
+    return this.cutIn?.drivingSpeedMultiplier ?? 1;
+  }
+
+  get state(): TrafficPlayerState {
+    return {
+      x: this.body.x, y: this.body.y, speedX: this.car.currentSpeed * OPEN_WORLD_MOVEMENT_SCALE,
+      length: this.body.displayWidth, width: this.body.displayHeight, angle: this.body.angle,
+      occupiedLanes: this.laneChange.occupiedLanes, braking: this.isBraking,
+      brakeMultiplier: this.brakes.forceMultiplier,
+    };
+  }
+
+  update(
+    seconds: number, cameraLeft: number, screenWidth: number, player: TrafficPlayerState,
+    others: readonly TrafficPlayerState[] = [], allowRespawn = true
+  ): void {
+    this.vehicles = [player, ...others];
+    if (this.civilian && !this.preparation) this.updateCivilianSpeed(seconds);
+    const previousPhase = this.cutInPhase;
+    const slowdownExpired = this.cutIn?.observe(seconds, player, {
+      targetSpeed: this.targetSpeed, playerAhead: this.hasPlayerAhead(player),
+      touching: this.touchesCar(player), followingSpeed: this.followingSpeed(player),
+      playerFrontX: player.x + this.halfSize(player.length, player.width, player.angle).x,
+    }) ?? false;
+    if (this.cutInPhase !== previousPhase) this.resetPassPlanning();
+    this.brakes.forceMultiplier = 1;
+    const leaderIndex = this.vehicles.reduce((nearest, vehicle, index) =>
+      this.hasPlayerAhead(vehicle) && (nearest < 0 || vehicle.x < this.vehicles[nearest].x) ? index : nearest, -1);
+    if (leaderIndex !== this.leaderIndex) this.resetPassPlanning();
+    this.leaderIndex = leaderIndex;
+    const leader = this.vehicles[leaderIndex] ?? player;
+    const reactionPending = this.cutIn?.reactionPending ?? false;
+    const situation = this.assessTraffic(seconds, leader, slowdownExpired || reactionPending);
+    if (this.cutIn?.updateWindow(seconds, situation, slowdownExpired)) this.resetPassPlanning();
+    let speedLimit = situation.speedLimit;
+    const actionReady = this.cutIn?.prepareAction(seconds, situation) ?? true;
+    if (situation.pass && actionReady) {
+      const minimumKmh = this.cutIn?.minimumManeuverKmh ?? OPEN_WORLD_LANE_CHANGE_MIN_KMH;
+      if (this.laneChange.tryStart(situation.pass.direction, undefined, minimumKmh)) {
+        if (situation.pass.lanes === 2) this.laneChange.tryExtend(situation.pass.direction);
+        this.activePass = situation.pass;
+        this.cutIn?.startPass();
+        this.passSpeed = this.car.currentSpeed;
+        this.scheduleLaneWish();
+        this.resetPassPlanning();
+      } else {
+        speedLimit = this.followingSpeed(leader);
+      }
+    } else if (situation.pass) {
+      // Пока реакция отложена, сохраняем безопасную дистанцию до машины впереди.
+      speedLimit = this.followingSpeed(leader);
+    } else if (this.preparation?.align && !this.laneChange.isActive) {
+      this.alignBeside(player);
+    } else if (leaderIndex < 0 && this.cutInPhase === null && !this.preparation) {
+      this.updateLaneChoice(seconds);
+    }
+    if (this.passSpeed !== null && this.laneChange.isActive
+      && (this.activePass?.lanes === 2 || this.hasPlayerAhead(leader))) {
+      // До освобождения полосы сохраняем скорость начала манёвра, на которой построен прогноз.
+      speedLimit = Math.min(speedLimit ?? this.passSpeed, this.passSpeed);
+    } else {
+      this.passSpeed = null;
+    }
+    const response = this.cutIn?.applyDriving(situation, speedLimit, actionReady,
+      () => this.vehicles.every(vehicle => !this.hasPlayerAhead(vehicle)
+        || this.followingSpeed(vehicle) >= this.targetSpeed * this.desiredSpeedMultiplier));
+    const creatingGap = response?.creatingGap ?? false;
+    if (response) speedLimit = response.speedLimit;
+    const needsBrake = speedLimit !== undefined && this.car.currentSpeed > speedLimit;
+    const ready = this.updateReaction(seconds, needsBrake, speedLimit === undefined);
+    const drivingLimit = ready || creatingGap ? speedLimit : undefined;
+    if (this.cutIn) this.cutIn.drive(seconds, part => this.updateDriving(part, drivingLimit));
+    else this.updateDriving(seconds, drivingLimit);
+
+    this.car.updateMarkerLights(seconds);
+    const halfWidth = this.body.displayWidth / 2;
+    const visible = this.body.x + halfWidth >= cameraLeft
+      && this.body.x - halfWidth <= cameraLeft + screenWidth;
+    this.offscreenElapsed = visible || this.preparation ? 0 : this.offscreenElapsed + seconds;
+    if (this.hasExpired && !this.civilian && allowRespawn) {
+      this.spawn(cameraLeft + screenWidth + TRAFFIC_SPAWN_AHEAD_DISTANCE);
+    }
+    this.cutIn?.updateMarker();
+  }
+
+  private alignBeside(player: TrafficPlayerState): void {
+    if (player.occupiedLanes.length !== 1) return;
+    const playerLane = player.occupiedLanes[0];
+    if (Math.abs(this.laneChange.lane - playerLane) === 1) return;
+    const lanes = [playerLane - 1, playerLane + 1]
+      .filter(lane => lane >= 0 && lane < ROAD_LANE_COUNT)
+      .sort((a, b) => Math.abs(a - this.laneChange.lane) - Math.abs(b - this.laneChange.lane));
+    for (const lane of lanes) {
+      if (!this.vehicles.every(vehicle => this.isLaneSafe(lane, vehicle))) continue;
+      if (this.laneChange.tryStart(lane < this.laneChange.lane ? -1 : 1)) {
+        this.resetPassPlanning();
+        break;
+      }
+    }
+  }
+
+  private updateDriving(seconds: number, speedLimit?: number): void {
+    const step = OPEN_WORLD_RACE_PREPARATION.speedControlStepSeconds;
+    if (this.preparation?.align && seconds > step) {
+      for (let remaining = seconds; remaining > 0;) {
+        const part = Math.min(step, remaining);
+        this.updateDriving(part, speedLimit);
+        remaining -= part;
+      }
+      return;
+    }
+    const tolerance = TRAFFIC_SPEED_TOLERANCE_KMH / KMH_PER_MPS * PIXELS_PER_METER;
+    const speedMultiplier = this.drivingSpeedMultiplier;
+    const targetSpeed = this.targetSpeed * speedMultiplier;
+    const limited = speedLimit !== undefined && speedLimit < targetSpeed;
+    if (!this.civilian && !this.preparation) {
+      if (limited || this.cutInPhase !== null) this.isCruising = false;
+      if (!limited && this.cutInPhase === null && !this.isCruising
+        && Math.abs(this.targetSpeed - this.car.currentSpeed) <= tolerance) {
+        this.isCruising = true;
+      }
+      if (this.isCruising) {
+        this.cruiseRemaining -= seconds;
+        if (this.cruiseRemaining <= 0) this.chooseTargetSpeed();
+      }
+    }
+
+    const difference = Math.min(targetSpeed, speedLimit ?? targetSpeed) - this.car.currentSpeed;
+    const brake = difference < -tolerance || speedLimit === 0 && this.car.currentSpeed > 0;
+    this.isBraking = brake;
+    const gas = !brake && difference > tolerance;
+    const shiftUp = gas && this.car.shouldShiftUp;
+    const shiftDown = this.car.shouldShiftDown;
+    const wasChanging = this.laneChange.isActive;
+    this.laneChange.update(seconds, gas, brake, shiftUp, shiftDown);
+    if (wasChanging && !this.laneChange.isActive) {
+      this.activePass = null;
+      this.passSpeed = null;
+      this.resetPassPlanning();
+      this.cutIn?.finishPass();
+    }
+  }
+
+  private assessTraffic(seconds: number, player: TrafficPlayerState, passNow = false): TrafficSituation {
+    if (!this.hasPlayerAhead(player)) {
+      this.resetPassPlanning();
+      return {};
+    }
+    const gap = player.x - this.body.x - (player.length + this.body.displayWidth) / 2;
+    const closingSpeed = Math.max(0, this.car.currentSpeed * OPEN_WORLD_MOVEMENT_SCALE - player.speedX);
+    const duration = this.laneChange.isActive ? this.laneChange.remainingSeconds
+      : this.laneChange.durationForSpeed(this.car.currentSpeed);
+    const checkDistance = Math.max(TRAFFIC_OVERTAKE_CHECK_MIN_DISTANCE,
+      closingSpeed * (duration + TRAFFIC_OVERTAKE_CHECK_EXTRA_SECONDS));
+    if (gap > checkDistance) {
+      this.resetPassPlanning();
+      // Если обе соседние полосы заняты, тормозной путь может быть длиннее зоны прогноза.
+      if (!this.hasFreeAdjacentLane(player)) return { speedLimit: this.followingSpeed(player), blocked: true };
+      // После ожидания окно могло открыться уже на большом зазоре: заканчиваем ответный манёвр.
+      if (this.cutInPhase !== 'waiting') return {};
+    }
+    if (this.civilian && this.mode === 'traffic' && !this.laneChange.isActive && !this.wantsToPass(player)) {
+      this.resetPassPlanning();
+      return { speedLimit: this.followingSpeed(player) };
+    }
+    const minimumKmh = this.cutIn?.minimumManeuverKmh ?? OPEN_WORLD_LANE_CHANGE_MIN_KMH;
+    const laneSpeed = minimumKmh / KMH_PER_MPS * PIXELS_PER_METER;
+    if (!this.laneChange.isActive && this.car.currentSpeed < laneSpeed && this.hasFreeAdjacentLane(player)) {
+      // После остановки сначала набираем разрешённую скорость перестроения.
+      const tolerance = TRAFFIC_SPEED_TOLERANCE_KMH / KMH_PER_MPS * PIXELS_PER_METER;
+      return { speedLimit: laneSpeed + tolerance * 2 };
+    }
+    if (this.cutInPhase !== 'observing' && this.cutInPhase !== 'waiting'
+      && !this.wantsToPass(player) && closingSpeed === 0 && !player.braking) {
+      this.resetPassPlanning();
+      return {};
+    }
+
+    this.passCheckRemaining -= seconds;
+    const lanes = this.vehicles.map(vehicle => vehicle.occupiedLanes.join(',')).join('|');
+    if (passNow || this.passCheckRemaining <= 0 || player.braking !== this.lastPlayerBraking || lanes !== this.lastPlayerLanes) {
+      this.passPlans = [];
+      if (this.laneChange.isActive && this.activePass) {
+        this.passPlans.push(this.predictPass(player, this.activePass.direction, seconds,
+          this.car.currentSpeed, this.activePass.lanes));
+      } else {
+        const first = this.chooseLaneDirection();
+        const directions: (-1 | 1)[] = [first, first === -1 ? 1 : -1];
+        const laneCounts: (1 | 2)[] = this.cutInPhase !== null ? [1, 2] : [1];
+        for (const direction of directions) for (const count of laneCounts) {
+          const lane = this.laneChange.lane + direction * count;
+          if (lane < 0 || lane >= ROAD_LANE_COUNT) continue;
+          this.passPlans.push(this.predictPass(player, direction, seconds, this.car.currentSpeed, count));
+        }
+      }
+      this.passCheckRemaining = TRAFFIC_OVERTAKE_CHECK_INTERVAL_SECONDS;
+      this.passGapAtCheck = gap;
+      this.lastPlayerBraking = player.braking;
+      this.lastPlayerLanes = lanes;
+    }
+    if (this.laneChange.isActive) {
+      // Прогноз хранит дистанцию на момент расчёта; учитываем уже пройденную часть манёвра.
+      const consumedGap = this.passGapAtCheck - gap;
+      return this.passPlans.some(plan => gap >= Math.max(0, plan.minimumGap - consumedGap))
+        ? {} : { speedLimit: this.followingSpeed(player) };
+    }
+    const available = this.passPlans.filter(plan => this.isPassRouteFree(plan, player));
+    const gapPlans = available.length > 0 ? available : this.passPlans;
+    const needsGap = gap < Math.min(...gapPlans.map(plan => plan.minimumGap));
+    if (available.length === 0) {
+      return { speedLimit: this.followingSpeed(player), needsGap, blocked: true };
+    }
+    // Двойной маршрут полезен, если одинарный выводит за следующую медленную машину.
+    available.sort((a, b) => Number(this.laneObstructedAfterPass(a)) - Number(this.laneObstructedAfterPass(b))
+      || a.lanes - b.lanes);
+    const eligible = available.filter(plan => passNow || this.cutInPhase === 'observing'
+      || this.cutInPhase === 'waiting' || gap <= plan.startGap);
+    if (eligible.length === 0) return {};
+    for (const plan of eligible) {
+      if (gap < plan.minimumGap) continue;
+      // Перед самым началом проверяем свежие скорости и положение кузовов.
+      const currentPlan = this.predictPass(player, plan.direction, seconds, this.car.currentSpeed, plan.lanes);
+      Object.assign(plan, currentPlan);
+      if (gap >= currentPlan.minimumGap) return { pass: currentPlan };
+    }
+    return { speedLimit: this.followingSpeed(player), needsGap: true };
+  }
+
+  private predictPass(
+    player: TrafficPlayerState, direction: -1 | 1, seconds: number, speed = this.car.currentSpeed, lanes: 1 | 2 = 1
+  ): PassPlan {
+    const duration = this.laneChange.isActive ? this.laneChange.remainingSeconds
+      : this.laneChange.durationForSpeed(speed, lanes);
+    const leader = this.halfSize(player.length, player.width, player.angle);
+    const initialHalfLengths = (player.length + this.body.displayWidth) / 2;
+    let minimumGap = 0;
+    for (let step = 0; step <= TRAFFIC_OVERTAKE_PREDICTION_STEPS; step++) {
+      const time = duration * step / TRAFFIC_OVERTAKE_PREDICTION_STEPS;
+      const pose = this.laneChange.preview(time, direction, speed, lanes);
+      const own = this.halfSize(this.body.displayWidth, this.body.displayHeight, pose.angle);
+      if (Math.abs(pose.y - player.y) >= own.y + leader.y) continue;
+      minimumGap = Math.max(minimumGap,
+        this.predictCarTravel(time, speed) - this.predictPlayerTravel(player, time) + own.x + leader.x - initialHalfLengths);
+    }
+    const closingSpeed = Math.max(0, speed * OPEN_WORLD_MOVEMENT_SCALE - player.speedX);
+    // Между отсчётами прогноза остаётся небольшой запас до границы кузовов.
+    minimumGap += closingSpeed * duration / TRAFFIC_OVERTAKE_PREDICTION_STEPS;
+    const reserve = Math.max(0, TRAFFIC_OVERTAKE_SAFETY_MARGIN
+      + closingSpeed * TRAFFIC_OVERTAKE_CHECK_INTERVAL_SECONDS - TRAFFIC_OVERTAKE_DISTANCE_OFFSET);
+    // Начинаем за один кадр до минимальной границы, даже когда дополнительный запас убран.
+    return { direction, lanes, minimumGap,
+      startGap: Math.max(TRAFFIC_OVERTAKE_GAP, minimumGap + reserve + closingSpeed * seconds) };
+  }
+
+  private predictCarTravel(seconds: number, currentSpeed = this.car.currentSpeed): number {
+    const tolerance = TRAFFIC_SPEED_TOLERANCE_KMH / KMH_PER_MPS * PIXELS_PER_METER;
+    const speed = Math.max(0, currentSpeed, this.passSpeed ?? 0) + tolerance;
+    return speed * seconds * OPEN_WORLD_MOVEMENT_SCALE;
+  }
+
+  private predictPlayerTravel(player: TrafficPlayerState, seconds: number): number {
+    if (player.speedX <= 0) return player.speedX * seconds;
+    const deceleration = (OPEN_WORLD_FRICTION
+      + (player.braking ? OPEN_WORLD_BRAKE_FORCE * (player.brakeMultiplier ?? 1) : 0)) * OPEN_WORLD_MOVEMENT_SCALE;
+    const moving = Math.min(seconds, player.speedX / deceleration);
+    return player.speedX * moving - deceleration * moving ** 2 / 2;
+  }
+
+  private followingSpeed(player: TrafficPlayerState): number {
+    const gap = player.x - this.body.x - (player.length + this.body.displayWidth) / 2;
+    const distance = Math.max(0, gap - TRAFFIC_FOLLOW_MIN_GAP);
+    const leaderSpeed = Math.max(0, player.speedX);
+    // При длинном торможении тормоза могут нагреться: планируем по минимальной эффективности.
+    const efficiency = Math.min(this.brakes.efficiency, OPEN_WORLD_BRAKE_MIN_EFFICIENCY);
+    const deceleration = (OPEN_WORLD_FRICTION + OPEN_WORLD_BRAKE_FORCE * this.brakes.forceMultiplier * efficiency)
+      * OPEN_WORLD_MOVEMENT_SCALE;
+    const delay = OPEN_WORLD_BRAKE_BUILDUP_SECONDS;
+    const leaderStop = leaderSpeed ** 2
+      / (2 * (OPEN_WORLD_FRICTION + OPEN_WORLD_BRAKE_FORCE * (player.brakeMultiplier ?? 1)) * OPEN_WORLD_MOVEMENT_SCALE);
+    const available = distance + (player.braking ? leaderStop : 0);
+    const closingLimit = Math.sqrt((deceleration * delay) ** 2 + 2 * deceleration * available) - deceleration * delay;
+    const safeSpeed = player.braking ? closingLimit : leaderSpeed + closingLimit;
+    const approachSpeed = leaderSpeed + distance / TRAFFIC_FOLLOW_ADJUST_SECONDS;
+    return Math.max(0, Math.min(safeSpeed, approachSpeed)) / OPEN_WORLD_MOVEMENT_SCALE;
+  }
+
+  private halfSize(length: number, width: number, angle: number): { x: number; y: number } {
+    const radians = angle * Math.PI / 180;
+    const cosine = Math.abs(Math.cos(radians));
+    const sine = Math.abs(Math.sin(radians));
+    return { x: (length * cosine + width * sine) / 2, y: (length * sine + width * cosine) / 2 };
+  }
+
+  private touchesCar(player: TrafficPlayerState): boolean {
+    const dx = player.x - this.body.x;
+    const dy = player.y - this.body.y;
+    // Проверяем проекции на продольную и поперечную оси каждой машины.
+    // Разделение хотя бы по одной оси означает, что повёрнутые прямоугольники не касаются.
+    for (const angle of [this.body.angle, player.angle]) {
+      const radians = angle * Math.PI / 180;
+      const cosine = Math.cos(radians);
+      const sine = Math.sin(radians);
+      const own = this.halfSize(this.body.displayWidth, this.body.displayHeight, this.body.angle - angle);
+      const other = this.halfSize(player.length, player.width, player.angle - angle);
+      if (Math.abs(dx * cosine + dy * sine) > own.x + other.x
+        || Math.abs(-dx * sine + dy * cosine) > own.y + other.y) return false;
+    }
+    return true;
+  }
+
+  private hasFreeAdjacentLane(player: TrafficPlayerState): boolean {
+    return [-1, 1].some(direction => this.isTargetLaneFree(this.laneChange.lane + direction, player));
+  }
+
+  private isPassRouteFree(plan: PassPlan, leader: TrafficPlayerState): boolean {
+    for (let step = 1; step <= plan.lanes; step++) {
+      if (!this.isTargetLaneFree(this.laneChange.lane + plan.direction * step, leader, plan.lanes)) return false;
+    }
+    return true;
+  }
+
+  private laneObstructedAfterPass(plan: PassPlan): boolean {
+    const lane = this.laneChange.lane + plan.direction * plan.lanes;
+    const duration = this.laneChange.durationForSpeed(this.car.currentSpeed, plan.lanes);
+    const ownX = this.body.x + this.predictCarTravel(duration);
+    const desiredSpeed = this.targetSpeed * (this.cutIn?.overtakeSpeedMultiplier ?? 1)
+      * OPEN_WORLD_MOVEMENT_SCALE;
+    return this.vehicles.some(vehicle => {
+      if (!vehicle.occupiedLanes.includes(lane) || vehicle.speedX >= desiredSpeed) return false;
+      const gap = vehicle.x + this.predictPlayerTravel(vehicle, duration) - ownX
+        - (vehicle.length + this.body.displayWidth) / 2;
+      const distance = Math.max(TRAFFIC_OVERTAKE_CHECK_MIN_DISTANCE,
+        (desiredSpeed - vehicle.speedX) * (duration + TRAFFIC_OVERTAKE_CHECK_EXTRA_SECONDS));
+      return gap >= 0 && gap <= distance;
+    });
+  }
+
+  private isTargetLaneFree(lane: number, leader: TrafficPlayerState, lanes: 1 | 2 = 1): boolean {
+    if (lane < 0 || lane >= ROAD_LANE_COUNT || leader.occupiedLanes.includes(lane)) return false;
+    return this.vehicles.every(vehicle => !vehicle.occupiedLanes.includes(lane) || this.isLaneSafe(lane, vehicle, lanes));
+  }
+
+  private resetPassPlanning(): void {
+    this.passPlans = [];
+    this.passCheckRemaining = 0;
+    this.lastPlayerLanes = '';
+  }
+
+  private updateReaction(seconds: number, needsBrake: boolean, clear: boolean): boolean {
+    if (clear) {
+      this.reactionIncident = false;
+      this.reactionDelayRemaining = 0;
+      return true;
+    }
+    if (needsBrake && !this.reactionIncident) {
+      this.reactionIncident = true;
+      const mistake = Phaser.Math.FloatBetween(0, 1) < TRAFFIC_REACTION_MISTAKE_CHANCE;
+      this.reactionDelayRemaining = mistake
+        ? Phaser.Math.FloatBetween(TRAFFIC_REACTION_DELAY_MIN_SECONDS, TRAFFIC_REACTION_DELAY_MAX_SECONDS) : 0;
+    }
+    const delayed = this.reactionDelayRemaining > 0;
+    this.reactionDelayRemaining = Math.max(0, this.reactionDelayRemaining - seconds);
+    return !delayed;
+  }
+
+  private hasPlayerAhead(player: TrafficPlayerState): boolean {
+    const own = this.halfSize(this.body.displayWidth, this.body.displayHeight, this.body.angle);
+    const leader = this.halfSize(player.length, player.width, player.angle);
+    return player.x > this.body.x && Math.abs(player.y - this.body.y) < own.y + leader.y;
+  }
+
+  private wantsToPass(player: TrafficPlayerState): boolean {
+    if (!this.hasPlayerAhead(player)) return false;
+    const desiredSpeed = this.targetSpeed * this.desiredSpeedMultiplier
+      * OPEN_WORLD_MOVEMENT_SCALE;
+    return desiredSpeed > player.speedX;
+  }
+
+  private updateLaneChoice(seconds: number): void {
+    this.laneRetryRemaining = Math.max(0, this.laneRetryRemaining - seconds);
+    if (this.laneChange.isActive) return;
+    if (this.civilian || !TRAFFIC_RANDOM_LANE_CHANGES_ENABLED) return;
+    if (this.desiredLane === null) {
+      this.laneWishRemaining -= seconds;
+      if (this.laneWishRemaining > 0) return;
+      this.desiredLane = this.laneChange.lane + this.chooseLaneDirection();
+      this.laneRetryRemaining = 0;
+    }
+    if (this.laneRetryRemaining > 0) return;
+    this.laneRetryRemaining = TRAFFIC_LANE_CHANGE_INTERVAL_SECONDS;
+    const direction = this.desiredLane < this.laneChange.lane ? -1 : 1;
+    const targetLane = this.desiredLane;
+    if (this.vehicles.every(vehicle => this.isLaneSafe(targetLane, vehicle))
+      && this.laneChange.tryStart(direction)) this.scheduleLaneWish();
+  }
+
+  private chooseLaneDirection(): -1 | 1 {
+    const lane = this.laneChange.lane;
+    return lane === 0 ? 1 : lane === ROAD_LANE_COUNT - 1 ? -1
+      : Phaser.Math.Between(0, 1) === 0 ? -1 : 1;
+  }
+
+  private scheduleLaneWish(): void {
+    this.desiredLane = null;
+    this.laneWishRemaining = Phaser.Math.FloatBetween(TRAFFIC_LANE_WISH_MIN_SECONDS, TRAFFIC_LANE_WISH_MAX_SECONDS);
+  }
+
+  private isLaneSafe(targetLane: number, player: TrafficPlayerState, lanes: 1 | 2 = 1): boolean {
+    // Обе полосы манёвра считаем занятыми; у игрока тоже учитывается его перестроение.
+    if (!player.occupiedLanes.some(lane => lane === targetLane || lane === this.laneChange.lane)) return true;
+    const duration = this.laneChange.durationForSpeed(this.car.currentSpeed, lanes);
+    const relativeSpeed = player.speedX - this.car.currentSpeed * OPEN_WORLD_MOVEMENT_SCALE;
+    const gapNow = player.x - this.body.x;
+    const gapAtEnd = gapNow + relativeSpeed * duration;
+    // Проверяем весь интервал: машины могут поравняться посреди перестроения.
+    const closestGap = gapNow * gapAtEnd <= 0 ? 0 : Math.min(Math.abs(gapNow), Math.abs(gapAtEnd));
+    const margin = TRAFFIC_LANE_CHANGE_SAFE_GAP + Math.abs(relativeSpeed) * TRAFFIC_LANE_CHANGE_REACTION_SECONDS;
+    const ownHalfLength = lanes === 2 ? Math.hypot(this.body.displayWidth, this.body.displayHeight) / 2
+      : this.body.displayWidth / 2;
+    const otherHalfLength = lanes === 2 ? Math.hypot(player.length, player.width) / 2 : player.length / 2;
+    const safeGap = ownHalfLength + otherHalfLength + margin;
+    return closestGap > safeGap;
+  }
+
+  private updateCivilianSpeed(seconds: number): void {
+    this.cruiseRemaining -= seconds;
+    if (this.cruiseRemaining > 0) return;
+    this.cruiseRemaining = Phaser.Math.FloatBetween(
+      CIVILIAN_TRAFFIC.speedChangeMinSeconds, CIVILIAN_TRAFFIC.speedChangeMaxSeconds
+    );
+    if (Phaser.Math.FloatBetween(0, 1) >= CIVILIAN_TRAFFIC.speedChangeChance) return;
+    const change = Phaser.Math.Between(0, 1) === 0 ? -1 : 1;
+    const kmh = this.targetSpeed / PIXELS_PER_METER * KMH_PER_MPS;
+    this.targetSpeed = Phaser.Math.Clamp(kmh + change * CIVILIAN_TRAFFIC.speedChangeStepKmh,
+      CIVILIAN_TRAFFIC.minKmh, this.cruiseMaxKmh) / KMH_PER_MPS * PIXELS_PER_METER;
+    this.resetPassPlanning();
+  }
+
+  private chooseTargetSpeed(initialSpeed?: number): void {
+    const max = this.cruiseMaxKmh;
+    const min = Math.min(max, this.civilian ? CIVILIAN_TRAFFIC.minKmh : TRAFFIC_MIN_KMH);
+    this.targetSpeed = initialSpeed ?? Phaser.Math.FloatBetween(min, max) / KMH_PER_MPS * PIXELS_PER_METER;
+    this.cruiseRemaining = this.civilian
+      ? Phaser.Math.FloatBetween(CIVILIAN_TRAFFIC.speedChangeMinSeconds, CIVILIAN_TRAFFIC.speedChangeMaxSeconds)
+      : Phaser.Math.FloatBetween(TRAFFIC_CRUISE_MIN_SECONDS, TRAFFIC_CRUISE_MAX_SECONDS);
+    this.isCruising = false;
+  }
+
+  private spawn(x: number): void {
+    const sprite = this.civilian?.sprite ?? 'rival-red';
+    const length = getCarSize(this.scene, sprite).width;
+    const preferredLane = this.spawnLane ?? Phaser.Math.Between(0, ROAD_LANE_COUNT - 1);
+    const lanes = Array.from({ length: ROAD_LANE_COUNT }, (_, index) => (preferredLane + index) % ROAD_LANE_COUNT);
+    const laneIndex = lanes.find(lane => this.vehicles.every(vehicle =>
+      !vehicle.occupiedLanes.includes(lane)
+      || Math.abs(vehicle.x - x) > this.spawnGap(vehicle, x, length))) ?? preferredLane;
+    for (const vehicle of [...this.vehicles].sort((a, b) => a.x - b.x)) {
+      // Появляющейся на скорости машине нужен запас больше зазора обычного перестроения.
+      const gap = this.spawnGap(vehicle, x, length);
+      if (vehicle.occupiedLanes.includes(laneIndex) && Math.abs(vehicle.x - x) <= gap) x = vehicle.x + gap;
+    }
+    this.cutIn?.destroy();
+    this.car?.body.destroy();
+    this.brakes = new Brakes();
+    this.car = new PlayerCar(
+      this.scene, x, this.scene.scale.height / 2,
+      this.brakes, OPEN_WORLD_MOVEMENT_SCALE, sprite
+    );
+    const { maxKmh, accelerationMultiplier, shiftSeconds, ...drivetrain } = TRAFFIC_CAR_PROFILES[sprite];
+    this.performance = {
+      ...drivetrain,
+      maxKmh: Phaser.Math.FloatBetween(maxKmh[0], maxKmh[1]),
+      accelerationMultiplier: Phaser.Math.FloatBetween(accelerationMultiplier[0], accelerationMultiplier[1]),
+      shiftSeconds: Phaser.Math.FloatBetween(shiftSeconds[0], shiftSeconds[1]),
+    };
+    this.car.setPerformance(this.performance);
+    this.laneChange = new LaneChange(this.car, this.scene.scale.height, laneIndex,
+      () => this.preparation ? OPEN_WORLD_LANE_CHANGE_MIN_SECONDS : TRAFFIC_LANE_CHANGE_MIN_SECONDS);
+    this.laneRetryRemaining = 0;
+    this.resetPassPlanning();
+    this.passSpeed = null;
+    this.activePass = null;
+    this.leaderIndex = -1;
+    this.isBraking = false;
+    this.reactionIncident = false;
+    this.reactionDelayRemaining = 0;
+    this.scheduleLaneWish();
+    const speed = Phaser.Math.FloatBetween(
+      Math.min(this.cruiseMaxKmh, this.civilian ? CIVILIAN_TRAFFIC.minKmh : TRAFFIC_MIN_KMH),
+      this.cruiseMaxKmh
+    )
+      / KMH_PER_MPS * PIXELS_PER_METER;
+    this.car.startDriving(speed);
+    if (!this.civilian) this.cutIn = new CutInResponse(this.scene, this.car, this.laneChange, this.brakes);
+    this.refusedChallenge = false;
+    this.offscreenElapsed = 0;
+    this.chooseTargetSpeed(this.civilian ? speed : undefined);
+  }
+
+  private spawnGap(vehicle: TrafficPlayerState, x: number, length: number): number {
+    const speed = (this.civilian ? CIVILIAN_TRAFFIC.maxKmh : TRAFFIC_MAX_KMH)
+      / KMH_PER_MPS * PIXELS_PER_METER * OPEN_WORLD_MOVEMENT_SCALE;
+    const closing = Math.max(0, vehicle.x >= x ? speed - vehicle.speedX : vehicle.speedX - speed);
+    const deceleration = (OPEN_WORLD_FRICTION + OPEN_WORLD_BRAKE_FORCE * OPEN_WORLD_BRAKE_MIN_EFFICIENCY)
+      * OPEN_WORLD_MOVEMENT_SCALE;
+    return (vehicle.length + length) / 2 + CIVILIAN_TRAFFIC.spawnClearance
+      + closing * OPEN_WORLD_BRAKE_BUILDUP_SECONDS + closing ** 2 / (2 * deceleration);
+  }
+}

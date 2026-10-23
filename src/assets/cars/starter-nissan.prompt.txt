@@ -1,0 +1,11 @@
+Edited with built-in image_gen; transparency preserved.
+Edit target: starter-nissan-horses.png
+
+Use case: precise-object-edit.
+Input image: the attached starter-nissan-horses.png is the EDIT TARGET, not a style reference.
+
+Make exactly one targeted change: remove ALL horse illustrations/decals from this existing car. Remove the large blue horse on the hood at the right, the large blue horse on the roof at the center, and the three small blue horses on the rear deck at the left. Restore the original pearl-white/light-silver painted body beneath those five horses, matching the existing subtle highlights and surface shading. Preserve and smoothly complete any existing blue stripe fragments that were interrupted by the removed horse decals.
+
+Keep EVERYTHING ELSE unchanged: the exact same car model and silhouette, body proportions, white/silver paint, all existing cobalt-blue racing stripes in their current positions and shapes, windows and interior, headlights, taillights, small rear spoiler, tiny tire slivers, mirrors, panel lines, lighting, rendering style, sharpness, image size and framing. Keep the strict direct top-down camera, rear at the left and front at the right. Do not redesign or add anything, and do not replace horses with other graphics, numbers or logos.
+
+Preserve the real transparent alpha background around the sprite. Output one transparent PNG, maintaining the original 1536x1024 canvas.

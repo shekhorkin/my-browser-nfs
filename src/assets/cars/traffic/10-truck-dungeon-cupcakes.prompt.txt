@@ -1,0 +1,18 @@
+Mode: built-in image_gen; edit/compositing; transparent_background: true.
+Edit target: 10-truck-gray.png.
+Logo reference: the DUNGEON CUPCAKES image attached by the user in this conversation.
+Generated source: C:\Users\MateBook\.codex\generated_images\01a1541b-0787-75f1-83e6-43caba4fc4bf\exec-afc8bf81-f477-4c9d-95d6-e0bd0bd52041.png.
+The original gray sprite is retained. This is the traffic-truck-dungeon rare skin of the normal truck model.
+
+Use case: compositing / precise-object-edit.
+Asset type: replacement livery sprite for the existing large box truck in a top-down 2D driving game.
+
+There are TWO input images. The FIRST image, uploaded by the user, is the reference artwork: the white spiky two-line DUNGEON CUPCAKES logo with black outlines and the small symbol above it, over a blurry grayscale scene. The SECOND image is the EDIT TARGET: the existing overhead gray box truck pointing RIGHT. Modify this truck, not the logo reference.
+
+Primary request: give this exact truck a black-and-white metal/gothic livery inspired by the first image, and put the actual provided logo prominently on the TOP SURFACE of the cargo box roof. Treat the logo as existing artwork to extract and transfer faithfully, not as words to redesign in a new font. Preserve its exact two-line arrangement, distinctive jagged white letters, black outlines, letter shapes, flourishes and the small symbol above the first line. The wording is DUNGEON on the first line and CUPCAKES on the second; use the actual appearance of the provided graphic. Do not simplify the graphic, change its spelling, substitute a generic typeface, add another slogan, or paste the entire blurry rectangular screenshot. Keep the logo upright and readable to the viewer, with its text rows running horizontally LEFT to RIGHT along the truck's length. Center it within the rectangular cargo roof, as large as fits while retaining the artwork's original aspect ratio and some clean margin inside the roof rails.
+
+Livery: charcoal-black painted cargo box and cab, restrained bone-white and gray distressed engraving / thorny ink flourishes echoing the logo's sharp shapes. A subtle grayscale scratch-and-branch pattern can sit beneath and around the white logo. Keep this a coherent paint wrap on the truck body, not floating decorations. The logo is the dominant roof graphic. Leave the windshield and glass dark blue-gray, and preserve the existing red rear lamps, amber marker lamps, panel seams, roof ribs, black bumper blocks and mirrors. Fine cool-gray highlights should keep the dark truck silhouette readable. No additional branding, race numbers, skull characters, unrelated symbols or other text.
+
+CRITICAL INVARIANTS: preserve the edit target's exact truck model, length-to-width proportions, narrow cab at the RIGHT, rectangular cargo body extending LEFT, mirror locations, all body panels and lighting positions. Strict 90-degree orthographic top view, horizontal vehicle with zero rotation, front to RIGHT, rear to LEFT. Keep the wheels hidden by the body just as in the target. Do not add exposed tires, visible wheel rims, perspective side walls, a road, background, contact shadow, outer glow or a scene. Maintain the target composition and approximately 1536 x 1024 landscape canvas, with the complete truck fitting inside the same bounds and no clipping. Use the same polished, softly shaded illustrated game-sprite rendering style as the target.
+
+Background: genuinely TRANSPARENT alpha outside the truck, with clean cutout edges. No gray/black filled backdrop and no checkerboard painted into the picture.

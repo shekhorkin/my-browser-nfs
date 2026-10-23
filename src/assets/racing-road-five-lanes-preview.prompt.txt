@@ -1,0 +1,37 @@
+Mode: built-in image_gen; precise-object-edit; transparent_background: false.
+Reference: src/assets/racing-road-oncoming-preview.png
+Output: src/assets/racing-road-five-lanes-preview.png
+Requested resolution: 1536x864. Actual output resolution: 1672x941. The generator did not honor exact pixel dimensions, including the second size-correction pass. No external resize has been performed.
+Preview only; not connected to gameplay. Horizontal tiling has not been tested.
+
+Initial prompt:
+Use case: precise-object-edit.
+Asset type: top-down horizontally scrolling racing-game road background preview.
+Edit target: supplied previous road background. Preserve its strictly overhead 90-degree orthographic camera, hand-painted semi-realistic detail, daylight, grey asphalt, white markings, pale gravel shoulders, and green roadside shrubs.
+Requested output canvas: EXACTLY 1536 pixels wide by 864 pixels high, landscape 16:9. Render at this final resolution, not 1536x1024. Fit the redesigned road into this canvas.
+Change the layout to EXACTLY FIVE equally wide traffic lanes: TWO oncoming lanes at the TOP, THREE player-direction lanes BELOW. Separate the two groups with TWO closely spaced uninterrupted parallel WHITE solid lines. Cars would travel LEFT in the upper two lanes and RIGHT in the lower three lanes, but do not draw cars or arrows.
+Precise horizontal cross-section from TOP to BOTTOM:
+- Green roadside scenery.
+- Wide open usable gravel/asphalt SHOULDER, about 45 pixels tall.
+- A single continuous white outer edge line.
+- Oncoming lane 1, about 90 pixels tall.
+- One white DASHED lane divider.
+- Oncoming lane 2, about 90 pixels tall.
+- WHITE DOUBLE SOLID center separator (two close parallel lines).
+- Player-direction lane 1, about 90 pixels tall.
+- One white DASHED lane divider.
+- Player-direction lane 2, about 90 pixels tall.
+- One white DASHED lane divider.
+- Player-direction lane 3, about 90 pixels tall.
+- A single continuous white outer edge line.
+- Wide open usable gravel/asphalt SHOULDER, about 45 pixels tall.
+- Green roadside scenery.
+Counting: exactly THREE dashed divider rows overall: ONE above the double solid separator and TWO below it. Exactly FIVE full-width traffic lanes overall, not four or six. Shoulders are additional flat side strips outside the outer edge lines and are NOT traffic lanes.
+All lanes equally wide. Road perfectly straight and horizontal, extending edge to edge left-to-right. Parallel continuous horizontal geometry; no perspective or curves. Road and shoulders approximately 540-560 pixels tall inside 864px canvas, with balanced green scenery above and below. Broad obstacle-free shoulders are flat and allow a car to drive onto them, transitioning from weathered asphalt to gravel and then grass. No raised curbs, red-white kerbs, fences, guardrails, posts, trees, bushes, rocks or tire stacks on the shoulders. Keep all bushes and trees further away beyond the shoulders.
+High quality subtle asphalt texture and worn white paint, natural roadside greenery, clean game readability. Left and right edges should visually match for future horizontal tiling.
+No vehicles, no people, no text, UI, direction arrows, labels, symbols, watermarks, logos, start/finish line, concert stage or buildings. Only a finished road background in the reference style.
+Final deliverable: one 1536x864 PNG preview, two upper oncoming lanes, double white solid separation, three lower same-direction lanes, shoulders along both outside edges.
+
+Size-correction prompt:
+Resize this exact road background to a PNG whose actual pixel dimensions are exactly WIDTH 1536 pixels and HEIGHT 864 pixels. This is a technical export-size correction only. The previous export was 1672x941; that is incorrect. Use exactly 1536x864 physical pixels in the delivered PNG, not merely a similar aspect ratio or the size stated in text. Keep this existing composition and artwork unchanged: two upper oncoming lanes (one dashed divider above the double-solid center line), three lower same-direction lanes (two dashed dividers below the double-solid), open shoulders on the outer sides, top-down foliage, horizontal road. No additions, no labels, no border, no cropping of the road or shoulders. Output only the final 1536x864 image.
+

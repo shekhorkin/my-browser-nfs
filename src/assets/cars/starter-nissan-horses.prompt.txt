@@ -1,0 +1,16 @@
+Generated with built-in image_gen; transparent background requested.
+
+Use case: stylized-concept.
+Asset type: a single transparent PNG vehicle sprite for an existing top-down browser racing game.
+
+Primary request: Draw ONE new starter player car: an affordable, older Japanese rear-wheel-drive sports coupe inspired by a late-1980s / early-1990s Nissan Skyline R32 GTS or Silvia S13, wearing a custom racing livery with actual HORSES. It should feel like a modest starter street car, not an exotic or a modern supercar.
+
+Composition: TRUE STRICT 90-DEGREE ORTHOGRAPHIC TOP-DOWN VIEW, camera directly vertically above the roof, perfectly horizontal longitudinal axis. Rear at the LEFT, front bumper/nose at the RIGHT. The roof is centrally viewed; both sides, windows and mirrors are bilaterally balanced. No three-quarter perspective, no visible vertical side faces. Complete car including bumpers and mirrors comfortably inside the canvas. Landscape canvas about 1536 by 1024, car occupies most of width with a clean transparent margin.
+
+Style: polished semi-realistic hand-painted racing-game sprite, crisp dark contour lines, detailed blue-black tinted glass with subtle seats underneath, controlled glossy painted highlights, clean body panel lines and recognizable squared-off 1990s Japanese coupe shape. Match the visual family of detailed overhead arcade racing car sprites: realistic proportions but readable stylized shading and sharply outlined decals.
+
+Design: pearl-white or pale silver body, deep cobalt-blue flowing racing stripes, a large unmistakable dark navy galloping HORSE silhouette on the roof and another galloping horse on the hood, with a few complementary smaller horse silhouettes near the rear deck. These are full horses with heads, manes, tails and legs, not logos, chess knights or text. Orient the galloping motion toward the nose at the right. Keep the horses bold and clear at game-sprite size. No shield emblem, no Ferrari/Mustang badge. Modest stock-like wheel arches, subtle low rear spoiler at the left, simple long squared hood at the right, narrow rectangular early-1990s headlights. Mostly stock bodywork. No huge aero, no exposed engine.
+
+Wheels: tucked UNDER the fenders. Only tiny thin black tire slivers may peek beyond the body outline at the four wheel locations, with NO visible wheel rims or tire sidewalls and no chunky wheels sticking out. This must read as a genuine direct overhead sprite.
+
+Background: actual alpha transparency, isolated vehicle, no road, scenery, text, watermark, framing, floor shadow, checkerboard pattern or other objects. Generate one car only, no contact sheet or alternate views.

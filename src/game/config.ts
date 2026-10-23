@@ -1,5 +1,7 @@
 import Phaser from 'phaser';
 import { GameScene } from './GameScene';
+import { MenuScene } from './MenuScene';
+import { OpenWorldScene } from './OpenWorldScene';
 
 export function createGame(parent: string): Phaser.Game {
   const config: Phaser.Types.Core.GameConfig = {
@@ -8,7 +10,7 @@ export function createGame(parent: string): Phaser.Game {
     width: 960,
     height: 640,
     backgroundColor: '#0f172a',
-    scene: [GameScene],
+    scene: [MenuScene, GameScene, OpenWorldScene],
     scale: {
       mode: Phaser.Scale.FIT,
       autoCenter: Phaser.Scale.CENTER_BOTH,

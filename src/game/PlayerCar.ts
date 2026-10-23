@@ -1,85 +1,407 @@
 import Phaser from 'phaser';
-import { coast, FRICTION } from './carMovement';
+import { coast } from './carMovement';
+import { Engine } from './Engine';
+import { createCarSprite, setCarSprite, type CarSprite } from './carSprites';
+import { PLAYER_CARS, playerCarSelection, type PlayerCarId } from './balance/playerCarBalance';
+import type { Brakes } from './Brakes';
+import type { CarPerformance } from './balance/trafficCarBalance';
+import {
+  GEARS, FRICTION, BRAKE_FORCE, GEAR_SHIFT_SECONDS, OPEN_WORLD_FRICTION,
+  ENGINE_PEAK_TORQUE, LAUNCH_EFFECT_SECONDS, LAUNCH_GOOD_MULTIPLIER,
+  LAUNCH_LOW_MULTIPLIER, LAUNCH_WHEELSPIN_MULTIPLIER,
+  SHIFT_GAUGE_GREEN_START, SHIFT_GAUGE_RED_START, CAR_MARKER_LIGHTS,
+  CAR_EXHAUST, ENGINE_IDLE_RPM, ENGINE_MAX_RPM,
+  PIXELS_PER_METER, KMH_PER_MPS,
+  TRAFFIC_SHIFT_UP_RATIO, TRAFFIC_SHIFT_DOWN_RATIO,
+} from './balance/gameBalance';
 
-const GEARS = [
-  { label: 'R', maxSpeed: 180, acceleration: 240, direction: -1 },
-  { label: 'N', maxSpeed: 0, acceleration: 0, direction: 0 },
-  { label: '1', maxSpeed: 160, acceleration: 240, direction: 1 },
-  { label: '2', maxSpeed: 300, acceleration: 180, direction: 1 },
-  { label: '3', maxSpeed: 440, acceleration: 120, direction: 1 },
-];
 const REVERSE_GEAR = 0;
 const NEUTRAL_GEAR = 1;
 const MAX_SPEED = GEARS[GEARS.length - 1].maxSpeed;
 const MAX_REVERSE_SPEED = GEARS[REVERSE_GEAR].maxSpeed;
-const BRAKE_FORCE = 550;
-const PLAYER_COLOR = 0x38bdf8;
 
 export class PlayerCar {
-  readonly body: Phaser.GameObjects.Rectangle;
+  readonly body: Phaser.GameObjects.Image;
   private speed = 0;
   private gear = NEUTRAL_GEAR;
+  private shiftRemaining = 0;
+  private readonly engine = new Engine();
+  private launchRemaining = 0;
+  private launchProgress = 0;
+  private launchMultiplier = 1;
+  private accelerationMultiplier = 1;
+  private speedMultiplier = 1;
+  private performance?: CarPerformance;
+  private markerLights?: Phaser.GameObjects.Graphics;
+  private markerLightsEnabled = false;
+  private markerLightsElapsed = 0;
+  private markerLightsDuration: number | null = null;
+  private exhaustFlame?: Phaser.GameObjects.Graphics;
+  private exhaustRemaining = 0;
+  private exhaustCooldown = 0;
 
-  constructor(scene: Phaser.Scene, x: number, y: number, width: number, height: number) {
-    this.body = scene.add.rectangle(x, y, width, height, PLAYER_COLOR);
+  constructor(
+    scene: Phaser.Scene, x: number, y: number,
+    private readonly brakes?: Brakes,
+    private readonly movementScale = 1,
+    sprite?: CarSprite
+  ) {
+    this.body = createCarSprite(scene, x, y, sprite ?? playerCarSelection.current);
+    // Трафик передаёт свой спрайт явно и использует собственные характеристики.
+    if (sprite === undefined) this.changeCar(playerCarSelection.current);
+  }
+
+  changeCar(id: PlayerCarId): void {
+    setCarSprite(this.body, id);
+    this.setPerformance(PLAYER_CARS[id]);
+    playerCarSelection.current = id;
+    this.setBoost();
+    this.shiftRemaining = 0;
+    this.launchRemaining = 0;
+    if (this.markerLights) this.createMarkerLights();
+    this.updateMarkerLights(0);
+    this.exhaustRemaining = this.exhaustCooldown = 0;
+    this.exhaustFlame?.clear().setVisible(false);
   }
 
   get currentSpeed(): number {
     return this.speed;
   }
 
-  get currentGear(): string {
-    return GEARS[this.gear].label;
+  get currentRpm(): number {
+    return this.engine.currentRpm;
   }
 
-  update(seconds: number, gas: boolean, brake: boolean, shiftUp: boolean, shiftDown: boolean): void {
+  get currentGear(): string {
+    return this.gear >= NEUTRAL_GEAR + 1 ? String(this.gear - NEUTRAL_GEAR) : GEARS[this.gear].label;
+  }
+
+  get isShifting(): boolean {
+    return this.shiftRemaining > 0;
+  }
+
+  get gearProgress(): number {
+    return this.engine.progress;
+  }
+
+  get isGoodLaunchRpm(): boolean {
+    const launch = this.performance?.launch;
+    return launch
+      ? this.currentRpm >= launch.minRpm && this.currentRpm < launch.maxRpm
+      : this.gearProgress >= SHIFT_GAUGE_GREEN_START && this.gearProgress < SHIFT_GAUGE_RED_START;
+  }
+
+  get isGoodShiftRpm(): boolean {
+    if (this.gear <= NEUTRAL_GEAR || this.gear >= this.lastGear) return false;
+    const zone = this.performance?.shiftZone;
+    return zone
+      ? this.currentRpm >= zone.minRpm && this.currentRpm < zone.maxRpm
+      : this.gearProgress >= SHIFT_GAUGE_GREEN_START && this.gearProgress < SHIFT_GAUGE_RED_START;
+  }
+
+  // Автомат использует ту же коробку, что и ручное управление игрока.
+  get shouldShiftUp(): boolean {
+    if (this.isShifting || this.gear <= NEUTRAL_GEAR || this.gear >= this.lastGear) return false;
+    if (this.performance?.transmission) {
+      return this.currentRpm >= (this.performance.shiftZone?.minRpm ?? this.engine.maxRpm * TRAFFIC_SHIFT_UP_RATIO);
+    }
+    return this.speed >= this.getGearMaxSpeed() * TRAFFIC_SHIFT_UP_RATIO;
+  }
+
+  get shouldShiftDown(): boolean {
+    if (this.isShifting || this.gear <= NEUTRAL_GEAR + 1) return false;
+    const previousMaxSpeed = this.getGearMaxSpeed(this.gear - 1);
+    if (this.performance?.transmission) {
+      const previousRpm = this.speed / previousMaxSpeed * this.engine.maxRpm;
+      const shiftRpm = this.performance.shiftZone?.minRpm ?? this.engine.maxRpm * TRAFFIC_SHIFT_UP_RATIO;
+      // Запас по оборотам не даёт автомату переключаться туда-обратно на одной скорости.
+      return previousRpm < shiftRpm * TRAFFIC_SHIFT_DOWN_RATIO;
+    }
+    return this.speed < previousMaxSpeed * TRAFFIC_SHIFT_DOWN_RATIO;
+  }
+
+  get gearSpeedMultiplier(): number {
+    const base = this.performance
+      ? this.performance.maxKmh / KMH_PER_MPS * PIXELS_PER_METER / MAX_SPEED : 1;
+    return base * this.speedMultiplier;
+  }
+
+  setPerformance(performance?: CarPerformance): void {
+    this.performance = performance;
+    this.engine.setSettings(performance?.engine);
+    this.gear = Math.min(this.gear, this.lastGear);
+  }
+
+  private get lastGear(): number {
+    return this.performance?.transmission ? this.performance.transmission.gears.length + NEUTRAL_GEAR : GEARS.length - 1;
+  }
+
+  private get launchSeconds(): number {
+    return this.performance?.launch?.seconds ?? LAUNCH_EFFECT_SECONDS;
+  }
+
+  private getGearMaxSpeed(gear = this.gear): number {
+    const transmission = this.performance?.transmission;
+    if (transmission && gear > NEUTRAL_GEAR) {
+      const wheelRpm = this.engine.maxRpm / transmission.gears[gear - NEUTRAL_GEAR - 1].ratio / transmission.finalDrive;
+      return wheelRpm / 60 * Math.PI * transmission.wheelDiameterMeters * PIXELS_PER_METER * this.speedMultiplier;
+    }
+    return GEARS[gear].maxSpeed * (gear > NEUTRAL_GEAR ? this.gearSpeedMultiplier : 1);
+  }
+
+  private updateLoadedEngine(seconds: number): void {
+    const speedRatio = Math.abs(this.speed) / this.getGearMaxSpeed();
+    // С новой коробкой обороты колёс зависят от передаточного числа; на месте двигатель остаётся на холостых.
+    const wheelProgress = this.performance?.transmission && this.gear > NEUTRAL_GEAR
+      ? (speedRatio * this.engine.maxRpm - this.engine.idleRpm) / (this.engine.maxRpm - this.engine.idleRpm)
+      : speedRatio;
+    this.engine.updateLoaded(seconds, wheelProgress, this.launchProgress * this.launchRemaining / this.launchSeconds);
+  }
+
+  setBoost(accelerationMultiplier = 1, speedMultiplier = 1): void {
+    this.accelerationMultiplier = accelerationMultiplier;
+    this.speedMultiplier = speedMultiplier;
+  }
+
+  toggleMarkerLights(): void {
+    this.setMarkerLights(!this.markerLightsEnabled);
+  }
+
+  get areMarkerLightsEnabled(): boolean {
+    return this.markerLightsEnabled;
+  }
+
+  flashMarkerLights(count: number): void {
+    this.setMarkerLights(true);
+    this.markerLightsDuration = count * CAR_MARKER_LIGHTS.blinkSeconds * 2;
+  }
+
+  private setMarkerLights(enabled: boolean): void {
+    this.markerLightsEnabled = enabled;
+    this.markerLightsElapsed = 0;
+    this.markerLightsDuration = null;
+    if (this.markerLightsEnabled && !this.markerLights) this.markerLights = this.createMarkerLights();
+    this.updateMarkerLights(0);
+  }
+
+  updateMarkerLights(seconds: number): void {
+    if (!this.markerLights) return;
+    const interval = CAR_MARKER_LIGHTS.blinkSeconds;
+    this.markerLightsElapsed += seconds;
+    if (this.markerLightsDuration !== null) {
+      if (this.markerLightsElapsed >= this.markerLightsDuration) {
+        this.markerLightsEnabled = false;
+        this.markerLightsDuration = null;
+      }
+    } else {
+      this.markerLightsElapsed %= interval * 2;
+    }
+    this.markerLights.setPosition(this.body.x, this.body.y).setAngle(this.body.angle)
+      .setVisible(this.markerLightsEnabled && this.markerLightsElapsed % (interval * 2) < interval);
+  }
+
+  private createMarkerLights(): Phaser.GameObjects.Graphics {
+    const config = CAR_MARKER_LIGHTS;
+    const lights = this.markerLights ?? this.body.scene.add.graphics().setDepth(this.body.depth + 1);
+    lights.clear();
+    for (const direction of [-1, 1]) {
+      const x = direction * this.body.displayWidth * config.offsetXRatio;
+      const color = direction > 0 ? config.frontColor : config.rearColor;
+      for (const side of [-1, 1]) {
+        const y = side * this.body.displayHeight * config.offsetYRatio;
+        lights.fillStyle(color, config.glowAlpha).fillCircle(x, y, config.glowRadius);
+        lights.fillStyle(color, 1).fillCircle(x, y, config.radius);
+      }
+    }
+    if (!this.markerLights) this.body.once(Phaser.GameObjects.Events.DESTROY, () => lights.destroy());
+    return lights;
+  }
+
+  updateExhaust(seconds: number): void {
+    this.exhaustRemaining = Math.max(0, this.exhaustRemaining - seconds);
+    const randomSeconds = Math.max(0, seconds - this.exhaustCooldown);
+    this.exhaustCooldown = Math.max(0, this.exhaustCooldown - seconds);
+    // Вероятность зависит от прошедшего времени, а не от количества кадров.
+    const randomShot = randomSeconds > 0
+      && this.currentRpm >= CAR_EXHAUST.randomMinRpm
+      && Math.random() < 1 - Math.exp(-CAR_EXHAUST.randomShotsPerSecond * randomSeconds);
+    if (randomShot) this.fireExhaust(this.currentRpm);
+
+    this.exhaustFlame?.setPosition(this.body.x, this.body.y).setAngle(this.body.angle)
+      .setAlpha(this.exhaustRemaining / CAR_EXHAUST.flashSeconds)
+      .setVisible(this.exhaustRemaining > 0);
+  }
+
+  private fireExhaust(rpm: number): void {
+    const config = CAR_EXHAUST;
+    if (!this.exhaustFlame) {
+      const flame = this.body.scene.add.graphics().setDepth(this.body.depth + 1);
+      this.exhaustFlame = flame;
+      this.body.once(Phaser.GameObjects.Events.DESTROY, () => flame.destroy());
+    }
+    const progress = Phaser.Math.Clamp((rpm - ENGINE_IDLE_RPM) / (ENGINE_MAX_RPM - ENGINE_IDLE_RPM), 0, 1);
+    const strength = config.minStrength + (1 - config.minStrength) * progress;
+    const length = config.length * strength;
+    const width = config.width * strength;
+    const x = -this.body.displayWidth / 2;
+    const y = this.body.displayHeight * config.offsetYRatio;
+    const flame = this.exhaustFlame.clear();
+    // Полупрозрачные слои дают мягкое облачко с размытыми краями.
+    for (let layer = config.softLayers; layer > 0; layer -= 1) {
+      const size = layer / config.softLayers;
+      const alpha = config.glowAlpha * (1 - size / 2);
+      flame.fillStyle(config.outerColor, alpha)
+        .fillEllipse(x - length / 2, y, length * (0.4 + size), width * (0.5 + size));
+      flame.fillStyle(config.innerColor, alpha)
+        .fillEllipse(x - length * 0.3, y, length * size * 0.6, width * size * 0.8);
+      flame.fillStyle(config.coreColor, alpha)
+        .fillEllipse(x - length * 0.1, y, length * size * 0.3, width * size * 0.5);
+    }
+    this.exhaustRemaining = config.flashSeconds;
+    this.exhaustCooldown = config.minIntervalSeconds;
+  }
+
+  // Трафик появляется уже на ходу; игрок по-прежнему начинает на нейтрали.
+  startDriving(speed: number): void {
+    this.speed = Phaser.Math.Clamp(speed, 0, MAX_SPEED * this.gearSpeedMultiplier);
+    this.gear = NEUTRAL_GEAR + 1;
+    while (this.gear < this.lastGear && this.speed > this.getGearMaxSpeed()) this.gear += 1;
+    this.shiftRemaining = 0;
+    this.launchRemaining = 0;
+  }
+
+  updateWaiting(seconds: number, gas: boolean): void {
+    this.engine.updateFree(seconds, gas);
+    this.advanceShift(seconds);
+  }
+
+  advanceShift(seconds: number): void {
+    this.shiftRemaining = Math.max(0, this.shiftRemaining - seconds);
+  }
+
+  update(
+    seconds: number, gas: boolean, brake: boolean, shiftUp: boolean, shiftDown: boolean,
+    minimumSpeed = 0
+  ): void {
     this.shiftGear(shiftUp, shiftDown);
 
-    const currentGear = GEARS[this.gear];
-    if (gas && !brake && currentGear.direction !== 0) {
-      const directionalSpeed = this.speed * currentGear.direction;
-      if (directionalSpeed > currentGear.maxSpeed) {
-        this.speed = currentGear.direction * Math.max(
-          currentGear.maxSpeed, directionalSpeed - FRICTION * seconds
+    // Разделяем кадр, если переключение закончилось посреди него.
+    const interruptedSeconds = Math.min(seconds, this.shiftRemaining);
+    if (interruptedSeconds > 0) {
+      this.move(interruptedSeconds, false, brake, minimumSpeed);
+      this.advanceShift(interruptedSeconds);
+    }
+    const poweredSeconds = seconds - interruptedSeconds;
+    if (poweredSeconds > 0) this.move(poweredSeconds, gas, brake, minimumSpeed);
+  }
+
+  private move(seconds: number, gas: boolean, brake: boolean, minimumSpeed: number): void {
+    const previousSpeed = this.speed;
+    const direction = Math.sign(this.speed);
+    // Ограничение замедления не разгоняет машину и не трогает её с места.
+    const speedFloor = Math.min(Math.abs(this.speed), Math.max(0, minimumSpeed));
+    const transmission = this.performance?.transmission;
+    const friction = transmission && this.isShifting
+      ? transmission.shiftDecelerationMps2 * PIXELS_PER_METER
+      : this.brakes ? OPEN_WORLD_FRICTION : FRICTION;
+    const brakeForce = this.brakes?.update(seconds, this.speed, brake && !gas) ?? BRAKE_FORCE;
+    const gearDirection = this.gear > NEUTRAL_GEAR ? 1 : GEARS[this.gear].direction;
+    const gearMaxSpeed = this.getGearMaxSpeed();
+    if (gearDirection === 0 || (this.isShifting && !transmission)) {
+      this.engine.updateFree(seconds, gas && !brake);
+    } else {
+      this.updateLoadedEngine(seconds);
+    }
+    if (gas && !brake && gearDirection !== 0) {
+      const directionalSpeed = this.speed * gearDirection;
+      if (directionalSpeed > gearMaxSpeed) {
+        this.speed = gearDirection * Math.max(
+          gearMaxSpeed, directionalSpeed - friction * seconds
         );
       } else {
-        this.speed = currentGear.direction * Math.min(
-          currentGear.maxSpeed, directionalSpeed + currentGear.acceleration * seconds
+        this.speed = gearDirection * Math.min(
+          gearMaxSpeed, directionalSpeed + this.getAcceleration() * seconds
         );
       }
     } else if (brake && !gas) {
-      this.speed = Math.sign(this.speed) * Math.max(0, Math.abs(this.speed) - BRAKE_FORCE * seconds);
+      const deceleration = brakeForce + (this.brakes ? friction : 0);
+      this.speed = Math.sign(this.speed) * Math.max(0, Math.abs(this.speed) - deceleration * seconds);
     } else if (this.speed > 0) {
-      this.speed = Math.max(0, this.speed - FRICTION * seconds);
+      this.speed = Math.max(0, this.speed - friction * seconds);
     } else if (this.speed < 0) {
-      this.speed = Math.min(0, this.speed + FRICTION * seconds);
+      this.speed = Math.min(0, this.speed + friction * seconds);
     }
 
-    this.speed = Phaser.Math.Clamp(this.speed, -MAX_REVERSE_SPEED, MAX_SPEED);
-    this.body.x += this.speed * seconds;
+    if (speedFloor > 0) {
+      this.speed = direction > 0 ? Math.max(this.speed, speedFloor) : Math.min(this.speed, -speedFloor);
+    }
+    // После буста скорость снижается физикой, без мгновенного обрезания до обычного лимита.
+    const forwardLimit = Math.max(MAX_SPEED * this.gearSpeedMultiplier, previousSpeed);
+    this.speed = Phaser.Math.Clamp(this.speed, -MAX_REVERSE_SPEED, forwardLimit);
+    // Масштаб меняет пройденный путь, сохраняя показания приборов и время разгона/торможения.
+    this.body.x += this.speed * seconds * this.movementScale;
+    if (!this.isShifting) this.launchRemaining = Math.max(0, this.launchRemaining - seconds);
+  }
+
+  private getAcceleration(): number {
+    const launchFactor = this.launchRemaining > 0 ? this.launchMultiplier : 1;
+    const transmission = this.performance?.transmission;
+    if (transmission && this.gear > NEUTRAL_GEAR) {
+      const gear = transmission.gears[this.gear - NEUTRAL_GEAR - 1];
+      const kmh = this.speed / PIXELS_PER_METER * KMH_PER_MPS;
+      const traction = gear.accelerationMps2 * this.engine.torque / this.engine.peakTorque * launchFactor
+        * this.accelerationMultiplier * (this.performance?.accelerationMultiplier ?? 1);
+      return Math.max(0, traction - transmission.dragMps2At100Kmh * (kmh / 100) ** 2) * PIXELS_PER_METER;
+    }
+    const gear = GEARS[this.gear];
+    // acceleration задаёт усиление тяги коробкой в игровых единицах.
+    return gear.acceleration * this.engine.torque / ENGINE_PEAK_TORQUE * launchFactor
+      * this.accelerationMultiplier * (this.performance?.accelerationMultiplier ?? 1);
   }
 
   shiftGear(shiftUp: boolean, shiftDown: boolean): void {
+    if (this.isShifting) return;
     let nextGear = this.gear;
     if (shiftUp && !shiftDown) {
-      nextGear = Math.min(GEARS.length - 1, this.gear + 1);
+      nextGear = Math.min(this.lastGear, this.gear + 1);
     } else if (shiftDown && !shiftUp) {
       nextGear = Math.max(REVERSE_GEAR, this.gear - 1);
     }
 
     // Включать заднюю передачу и выходить из неё можно только после остановки.
     if (this.speed !== 0 && (this.gear === REVERSE_GEAR || nextGear === REVERSE_GEAR)) return;
+    if (nextGear === this.gear) return;
+    if (this.gear === NEUTRAL_GEAR && nextGear === NEUTRAL_GEAR + 1 && this.speed === 0) {
+      this.launchProgress = this.engine.progress;
+      this.launchRemaining = this.launchSeconds;
+      const launch = this.performance?.launch;
+      if (launch) {
+        this.launchMultiplier = this.currentRpm >= launch.maxRpm ? launch.highMultiplier
+          : this.isGoodLaunchRpm ? launch.goodMultiplier : launch.lowMultiplier;
+      } else {
+        this.launchMultiplier = this.launchProgress >= SHIFT_GAUGE_RED_START
+          ? LAUNCH_WHEELSPIN_MULTIPLIER
+          : this.isGoodLaunchRpm ? LAUNCH_GOOD_MULTIPLIER : LAUNCH_LOW_MULTIPLIER;
+      }
+    } else {
+      this.launchRemaining = 0;
+    }
     this.gear = nextGear;
+    this.shiftRemaining = this.performance?.shiftSeconds ?? GEAR_SHIFT_SECONDS;
   }
 
   launch(speed: number): void {
-    const currentGear = GEARS[this.gear];
-    this.speed = currentGear.direction * Math.min(currentGear.maxSpeed, Math.max(0, speed));
+    const direction = this.gear > NEUTRAL_GEAR ? 1 : GEARS[this.gear].direction;
+    this.speed = direction * Math.min(this.getGearMaxSpeed(), Math.max(0, speed));
   }
 
   coast(seconds: number): void {
-    const movement = coast(this.speed, seconds);
-    this.body.x += movement.distance;
+    this.shiftRemaining = 0;
+    this.brakes?.update(seconds, this.speed, false);
+    const movement = coast(this.speed, seconds, this.brakes ? OPEN_WORLD_FRICTION : FRICTION);
+    this.body.x += movement.distance * this.movementScale;
     this.speed = movement.speed;
+    if (this.gear === NEUTRAL_GEAR) this.engine.updateFree(seconds, false);
+    else this.updateLoadedEngine(seconds);
   }
 }

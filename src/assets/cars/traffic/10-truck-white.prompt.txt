@@ -1,0 +1,13 @@
+Mode: built-in image_gen; precise-object-edit; transparent_background: true.
+Edit target: 10-truck-gray.png (retained).
+Generated source: C:\Users\MateBook\.codex\generated_images\01a1541b-0787-75f1-83e6-43caba4fc4bf\exec-e64182ec-1ba0-48f8-b3fd-ad23b4f7b63e.png.
+The normal traffic-truck-gray game model uses this white sprite.
+The Dungeon Cupcakes skin is selected separately by the rare-truck spawn counter.
+
+Use case: precise-object-edit.
+Asset type: ordinary white box-truck sprite for the existing top-down driving game.
+Edit the supplied local image of the plain GRAY box truck. Change ONLY the paint color of its cab and rectangular cargo box to clean WHITE painted bodywork, keeping soft cool-gray shading so white panels remain three-dimensional. The cargo roof and cab roof should clearly read as white paint rather than polished silver or gray metal. Leave dark roof rails / bumper blocks, all fine panel seams, little fasteners, ribs, dark blue-gray glass, black mirrors, red rear lamps and amber side markers intact.
+
+Preserve the exact original vehicle, strict 90-degree orthographic top view, front to RIGHT, rear to LEFT, zero rotation, original 1536 x 1024 landscape canvas, original centered position, length, width, silhouette, body proportions, mirror positions and completely hidden wheels. No logos, text, pictures, decorative graphics, exposed tires or wheel rims. No changes to truck geometry or camera. Preserve the same polished illustrated top-down game-sprite rendering, outlines and highlights.
+
+Background must be genuinely TRANSPARENT alpha outside the vehicle. Keep clean cutout edges with transparent padding; no opaque black/gray backdrop, no painted checkerboard, road, cast shadow or new glow. Deliver one complete white truck, fully inside the canvas.
