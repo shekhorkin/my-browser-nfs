@@ -2,7 +2,8 @@ import Phaser from 'phaser';
 import { coast } from './carMovement';
 import { Engine } from './Engine';
 import { createCarSprite, setCarSprite, type CarSprite } from './carSprites';
-import { PLAYER_CARS, playerCarSelection, type PlayerCarId } from './balance/playerCarBalance';
+import { PLAYER_CARS, type PlayerCarId, type HoodSmokeOutlet } from './balance/playerCarBalance';
+import { playerProgress } from './playerProgress';
 import type { Brakes } from './Brakes';
 import type { CarPerformance } from './balance/trafficCarBalance';
 import {
@@ -10,7 +11,7 @@ import {
   ENGINE_PEAK_TORQUE, LAUNCH_EFFECT_SECONDS, LAUNCH_GOOD_MULTIPLIER,
   LAUNCH_LOW_MULTIPLIER, LAUNCH_WHEELSPIN_MULTIPLIER,
   SHIFT_GAUGE_GREEN_START, SHIFT_GAUGE_RED_START, CAR_MARKER_LIGHTS,
-  CAR_EXHAUST, ENGINE_IDLE_RPM, ENGINE_MAX_RPM,
+  CAR_EXHAUST, ENGINE_IDLE_RPM, ENGINE_MAX_RPM, COLLISION_DAMAGE, HOOD_SMOKE,
   PIXELS_PER_METER, KMH_PER_MPS,
   TRAFFIC_SHIFT_UP_RATIO, TRAFFIC_SHIFT_DOWN_RATIO,
 } from './balance/gameBalance';
@@ -32,6 +33,9 @@ export class PlayerCar {
   private accelerationMultiplier = 1;
   private speedMultiplier = 1;
   private performance?: CarPerformance;
+  private collisionDamaged = false;
+  private engineBroken = false;
+  private modelId?: PlayerCarId;
   private markerLights?: Phaser.GameObjects.Graphics;
   private markerLightsEnabled = false;
   private markerLightsElapsed = 0;
@@ -39,6 +43,11 @@ export class PlayerCar {
   private exhaustFlame?: Phaser.GameObjects.Graphics;
   private exhaustRemaining = 0;
   private exhaustCooldown = 0;
+  private hoodSmokeOutlets: readonly HoodSmokeOutlet[] = [];
+  private hoodSmoke?: Phaser.GameObjects.Graphics;
+  private smokePuffs: { x: number; y: number; vx: number; vy: number; age: number; lifetime: number }[] = [];
+  private smokeElapsed = 0;
+  private smokeOutletIndex = 0;
 
   constructor(
     scene: Phaser.Scene, x: number, y: number,
@@ -46,15 +55,21 @@ export class PlayerCar {
     private readonly movementScale = 1,
     sprite?: CarSprite
   ) {
-    this.body = createCarSprite(scene, x, y, sprite ?? playerCarSelection.current);
+    this.body = createCarSprite(scene, x, y, sprite ?? playerProgress.selectedCar);
     // Трафик передаёт свой спрайт явно и использует собственные характеристики.
-    if (sprite === undefined) this.changeCar(playerCarSelection.current);
+    if (sprite === undefined) this.changeCar(playerProgress.selectedCar);
   }
 
   changeCar(id: PlayerCarId): void {
+    const condition = playerProgress.ownedCars[id];
+    if (condition === undefined) throw new Error(`Машина ещё не принадлежит игроку: ${id}`);
     setCarSprite(this.body, id);
+    this.hoodSmokeOutlets = PLAYER_CARS[id].hoodSmokeOutlets;
     this.setPerformance(PLAYER_CARS[id]);
-    playerCarSelection.current = id;
+    this.modelId = id;
+    playerProgress.selectedCar = id;
+    this.collisionDamaged = condition === 'damaged';
+    this.engineBroken = condition === 'broken';
     this.setBoost();
     this.shiftRemaining = 0;
     this.launchRemaining = 0;
@@ -62,14 +77,60 @@ export class PlayerCar {
     this.updateMarkerLights(0);
     this.exhaustRemaining = this.exhaustCooldown = 0;
     this.exhaustFlame?.clear().setVisible(false);
+    this.smokePuffs = [];
+    this.smokeElapsed = 0;
+    this.smokeOutletIndex = 0;
+    this.hoodSmoke?.clear();
   }
 
   get currentSpeed(): number {
     return this.speed;
   }
 
+  limitForwardSpeed(maximumSpeed: number): void {
+    this.speed = Math.min(this.speed, Math.max(0, maximumSpeed));
+  }
+
+  get hasCollisionDamage(): boolean {
+    return this.collisionDamaged;
+  }
+
+  get maximumForwardSpeed(): number {
+    if (this.engineBroken) return 0;
+    return MAX_SPEED * this.gearSpeedMultiplier
+      * (this.collisionDamaged ? COLLISION_DAMAGE.maximumSpeedRatio : 1);
+  }
+
+  applyCollisionDamage(): void {
+    this.collisionDamaged = true;
+    if (this.modelId !== undefined && playerProgress.ownedCars[this.modelId] !== 'broken') {
+      playerProgress.ownedCars[this.modelId] = 'damaged';
+    }
+  }
+
+  get isEngineBroken(): boolean {
+    return this.engineBroken;
+  }
+
+  breakEngine(): void {
+    this.engineBroken = true;
+    if (this.modelId !== undefined) playerProgress.ownedCars[this.modelId] = 'broken';
+    this.shiftRemaining = 0;
+    this.launchRemaining = 0;
+    this.exhaustRemaining = 0;
+    this.exhaustFlame?.clear().setVisible(false);
+  }
+
   get currentRpm(): number {
     return this.engine.currentRpm;
+  }
+
+  get rpmZone(): { minRpm: number; maxRpm: number } {
+    const zone = this.gear === NEUTRAL_GEAR ? this.performance?.launch : this.performance?.shiftZone;
+    return zone ?? {
+      minRpm: this.engine.idleRpm + (this.engine.maxRpm - this.engine.idleRpm) * SHIFT_GAUGE_GREEN_START,
+      maxRpm: this.engine.idleRpm + (this.engine.maxRpm - this.engine.idleRpm) * SHIFT_GAUGE_RED_START,
+    };
   }
 
   get currentGear(): string {
@@ -218,6 +279,7 @@ export class PlayerCar {
   }
 
   updateExhaust(seconds: number): void {
+    if (this.engineBroken) return;
     this.exhaustRemaining = Math.max(0, this.exhaustRemaining - seconds);
     const randomSeconds = Math.max(0, seconds - this.exhaustCooldown);
     this.exhaustCooldown = Math.max(0, this.exhaustCooldown - seconds);
@@ -230,6 +292,67 @@ export class PlayerCar {
     this.exhaustFlame?.setPosition(this.body.x, this.body.y).setAngle(this.body.angle)
       .setAlpha(this.exhaustRemaining / CAR_EXHAUST.flashSeconds)
       .setVisible(this.exhaustRemaining > 0);
+  }
+
+  updateEngineSmoke(seconds: number): void {
+    if (!this.engineBroken || seconds <= 0 || this.hoodSmokeOutlets.length === 0) return;
+    const config = HOOD_SMOKE;
+    if (!this.hoodSmoke) {
+      const smoke = this.body.scene.add.graphics().setDepth(this.body.depth + 2);
+      this.hoodSmoke = smoke;
+      this.body.once(Phaser.GameObjects.Events.DESTROY, () => {
+        smoke.destroy();
+        this.smokePuffs.length = 0;
+        this.hoodSmoke = undefined;
+      });
+    }
+    for (const puff of this.smokePuffs) {
+      puff.age += seconds;
+      puff.x += puff.vx * seconds;
+      puff.y += puff.vy * seconds;
+    }
+    this.smokePuffs = this.smokePuffs.filter(puff => puff.age < puff.lifetime);
+    // После длинного кадра не создаём накопленный за всё время поток частиц.
+    this.smokeElapsed = Math.min(this.smokeElapsed + seconds, config.maxLifetime);
+    while (this.smokeElapsed >= config.emitEverySeconds) {
+      this.smokeElapsed -= config.emitEverySeconds;
+      this.emitEngineSmoke(this.smokeElapsed);
+    }
+    const smoke = this.hoodSmoke.clear();
+    for (const puff of this.smokePuffs) {
+      const progress = puff.age / puff.lifetime;
+      const radius = config.startRadius + puff.age * config.growthPerSecond;
+      for (let layer = config.softLayers; layer > 0; layer--) {
+        const size = layer / config.softLayers;
+        smoke.fillStyle(config.color, config.alpha * (1 - progress) * (1 - size / 2) / config.softLayers)
+          .fillCircle(puff.x, puff.y, radius * (0.5 + size));
+      }
+    }
+  }
+
+  private emitEngineSmoke(age: number): void {
+    const config = HOOD_SMOKE;
+    if (this.smokePuffs.length >= config.maxParticles) return;
+    const lifetime = config.minLifetime + Math.random() * (config.maxLifetime - config.minLifetime);
+    if (age >= lifetime) return;
+    const outlet = this.hoodSmokeOutlets[this.smokeOutletIndex % this.hoodSmokeOutlets.length];
+    this.smokeOutletIndex++;
+    const radians = this.body.angle * Math.PI / 180;
+    const cosine = Math.cos(radians);
+    const sine = Math.sin(radians);
+    // Учитываем и поворот, и визуальную тряску через origin спрайта.
+    const localX = (outlet.xRatio + 0.5 - this.body.originX) * this.body.displayWidth;
+    const localY = (outlet.yRatio + 0.5 - this.body.originY) * this.body.displayHeight;
+    const outwardSpeed = Math.sign(outlet.yRatio) * config.seamOutwardSpeed
+      + (Math.random() * 2 - 1) * config.spreadSpeed;
+    const worldSpeed = this.speed * this.movementScale;
+    const vx = worldSpeed * config.inheritMotionRatio - config.driftBackSpeed * cosine - outwardSpeed * sine;
+    const vy = -config.driftBackSpeed * sine + outwardSpeed * cosine - config.riseSpeed;
+    this.smokePuffs.push({
+      x: this.body.x + localX * cosine - localY * sine + (vx - worldSpeed) * age,
+      y: this.body.y + localX * sine + localY * cosine + vy * age,
+      vx, vy, age, lifetime,
+    });
   }
 
   private fireExhaust(rpm: number): void {
@@ -263,6 +386,7 @@ export class PlayerCar {
 
   // Трафик появляется уже на ходу; игрок по-прежнему начинает на нейтрали.
   startDriving(speed: number): void {
+    if (this.engineBroken) return;
     this.speed = Phaser.Math.Clamp(speed, 0, MAX_SPEED * this.gearSpeedMultiplier);
     this.gear = NEUTRAL_GEAR + 1;
     while (this.gear < this.lastGear && this.speed > this.getGearMaxSpeed()) this.gear += 1;
@@ -271,7 +395,7 @@ export class PlayerCar {
   }
 
   updateWaiting(seconds: number, gas: boolean): void {
-    this.engine.updateFree(seconds, gas);
+    this.engine.updateFree(seconds, gas && !this.engineBroken);
     this.advanceShift(seconds);
   }
 
@@ -283,6 +407,10 @@ export class PlayerCar {
     seconds: number, gas: boolean, brake: boolean, shiftUp: boolean, shiftDown: boolean,
     minimumSpeed = 0
   ): void {
+    if (this.engineBroken) {
+      this.moveWithBrokenEngine(seconds, brake);
+      return;
+    }
     this.shiftGear(shiftUp, shiftDown);
 
     // Разделяем кадр, если переключение закончилось посреди него.
@@ -293,6 +421,18 @@ export class PlayerCar {
     }
     const poweredSeconds = seconds - interruptedSeconds;
     if (poweredSeconds > 0) this.move(poweredSeconds, gas, brake, minimumSpeed);
+  }
+
+  private moveWithBrokenEngine(seconds: number, brake: boolean): void {
+    const brakeForce = this.brakes?.update(seconds, this.speed, brake) ?? BRAKE_FORCE;
+    const deceleration = COLLISION_DAMAGE.brokenDecelerationKmhPerSecond / KMH_PER_MPS * PIXELS_PER_METER
+      + (brake ? brakeForce : 0);
+    // Считаем путь только до остановки, включая длинный кадр. Минимум скорости
+    // перестроения здесь не действует: сломанная машина должна остановиться.
+    const movement = coast(this.speed, seconds, deceleration);
+    this.body.x += movement.distance * this.movementScale;
+    this.speed = movement.speed;
+    this.engine.updateFree(seconds, false);
   }
 
   private move(seconds: number, gas: boolean, brake: boolean, minimumSpeed: number): void {
@@ -338,6 +478,12 @@ export class PlayerCar {
     // После буста скорость снижается физикой, без мгновенного обрезания до обычного лимита.
     const forwardLimit = Math.max(MAX_SPEED * this.gearSpeedMultiplier, previousSpeed);
     this.speed = Phaser.Math.Clamp(this.speed, -MAX_REVERSE_SPEED, forwardLimit);
+    if (this.collisionDamaged) {
+      const deceleration = COLLISION_DAMAGE.speedDecayKmhPerSecond / KMH_PER_MPS * PIXELS_PER_METER;
+      const gradualLimit = Math.max(this.maximumForwardSpeed, previousSpeed - deceleration * seconds);
+      // Газ не обходит ограничение; более сильное торможение сохраняется.
+      this.speed = Math.min(this.speed, gradualLimit);
+    }
     // Масштаб меняет пройденный путь, сохраняя показания приборов и время разгона/торможения.
     this.body.x += this.speed * seconds * this.movementScale;
     if (!this.isShifting) this.launchRemaining = Math.max(0, this.launchRemaining - seconds);
@@ -360,7 +506,7 @@ export class PlayerCar {
   }
 
   shiftGear(shiftUp: boolean, shiftDown: boolean): void {
-    if (this.isShifting) return;
+    if (this.engineBroken || this.isShifting) return;
     let nextGear = this.gear;
     if (shiftUp && !shiftDown) {
       nextGear = Math.min(this.lastGear, this.gear + 1);
@@ -387,15 +533,22 @@ export class PlayerCar {
       this.launchRemaining = 0;
     }
     this.gear = nextGear;
-    this.shiftRemaining = this.performance?.shiftSeconds ?? GEAR_SHIFT_SECONDS;
+    const shiftSeconds = this.performance?.shiftSeconds ?? GEAR_SHIFT_SECONDS;
+    this.shiftRemaining = shiftSeconds
+      * (this.collisionDamaged ? COLLISION_DAMAGE.shiftDurationMultiplier : 1);
   }
 
   launch(speed: number): void {
+    if (this.engineBroken) return;
     const direction = this.gear > NEUTRAL_GEAR ? 1 : GEARS[this.gear].direction;
     this.speed = direction * Math.min(this.getGearMaxSpeed(), Math.max(0, speed));
   }
 
   coast(seconds: number): void {
+    if (this.engineBroken) {
+      this.moveWithBrokenEngine(seconds, false);
+      return;
+    }
     this.shiftRemaining = 0;
     this.brakes?.update(seconds, this.speed, false);
     const movement = coast(this.speed, seconds, this.brakes ? OPEN_WORLD_FRICTION : FRICTION);

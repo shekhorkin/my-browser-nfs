@@ -4,6 +4,7 @@ import type { LaneChange } from './LaneChange';
 import type { Brakes } from './Brakes';
 import type { TrafficPlayerState, TrafficSituation } from './TrafficCar';
 import {
+  GAME_RENDER_SCALE,
   PIXELS_PER_METER, KMH_PER_MPS, OPEN_WORLD_MOVEMENT_SCALE,
   OPEN_WORLD_LANE_CHANGE_MIN_KMH, TRAFFIC_SPEED_TOLERANCE_KMH,
   TRAFFIC_CUT_IN_TRIGGER_GAP, TRAFFIC_CUT_IN_MEMORY_SECONDS,
@@ -51,6 +52,7 @@ export class CutInResponse {
     private readonly laneChange: LaneChange, private readonly brakes: Brakes
   ) {
     this.cutInMarker = scene.add.text(car.body.x, car.body.y, '😡', {
+      resolution: GAME_RENDER_SCALE,
       fontFamily: '"Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif',
       fontSize: `${TRAFFIC_CUT_IN_MARKER_SIZE}px`,
     }).setOrigin(0.5).setDepth(car.body.depth + 1).setVisible(false);

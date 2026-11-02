@@ -43,7 +43,7 @@ http://localhost:5173/
 Главный файл для первой практики:
 
 ```text
-src/game/GameScene.ts
+src/game/OpenWorldScene.ts
 ```
 
 Начинай с маленьких изменений:
@@ -99,7 +99,7 @@ npm run preview
 ├── src/
 │   ├── game/
 │   │   ├── config.ts              # конфигурация Phaser
-│   │   └── GameScene.ts           # основная стартовая сцена
+│   │   └── OpenWorldScene.ts      # основная игровая сцена
 │   ├── main.ts                    # точка входа
 │   └── style.css                  # страница вокруг canvas
 ├── AGENTS.md                      # правила для AI-кодинга

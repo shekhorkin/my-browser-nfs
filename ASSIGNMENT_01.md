@@ -36,7 +36,7 @@
 
 ### 20–55 минут — сделать playable prototype
 
-Измени `src/game/GameScene.ts` так, чтобы появились:
+Измени `src/game/OpenWorldScene.ts` так, чтобы появились:
 
 - игровое действие;
 - реакция игры;

@@ -18,7 +18,7 @@ export interface CarTransmissionSettings {
   gears: readonly { ratio: number; accelerationMps2: number }[];
   // Сопротивление на 100 км/ч (м/с²); растёт пропорционально квадрату скорости.
   dragMps2At100Kmh: number;
-  // Потеря скорости при переключении, м/с²; одинакова в обоих игровых режимах.
+  // Потеря скорости при переключении, м/с².
   shiftDecelerationMps2: number;
 }
 
@@ -61,7 +61,8 @@ export const TRAFFIC_CAR_PROFILES = {
   'traffic-hatchback-white': {
     ...ROAD_CAR,
     transmission: { ...ROAD_CAR.transmission, finalDrive: 4.4 },
-    maxKmh: [185, 200], accelerationMultiplier: [1.08, 1.25], shiftSeconds: [0.28, 0.38],
+    // Соперник по силам бесплатному стартовому хэтчбеку (140 км/ч).
+    maxKmh: [125, 135], accelerationMultiplier: [0.65, 0.8], shiftSeconds: [0.4, 0.5],
   },
   'traffic-sedan-black': {
     ...ROAD_CAR,

@@ -1,0 +1,11 @@
+Mode: built-in image_gen
+Transparent background: true
+
+Use case: stylized-concept
+Asset type: individual transparent PNG car sprite for an existing overhead browser racing game.
+Primary request: Create ONE complete car, strictly orthographic top-down at exactly 90 degrees overhead, with the FRONT pointing RIGHT and rear pointing LEFT. Horizontal car, wheels straight. Centered on a landscape 1536x1024 canvas, car occupies about 88% of canvas width with generous transparent margins and no cropping.
+Style/medium: polished semi-realistic painted 3D automotive game sprite. Crisp detailed body seams and restrained glossy highlights, dark blue-black windows, believable body proportions. Clean silhouette that remains readable at 100 pixels long. Symmetric vehicle shape across the horizontal longitudinal centerline. Soft evenly lit roof, hood and trunk; all three designed as one coherent sprite set.
+Scene/backdrop: genuinely transparent alpha background, with nothing surrounding the car.
+Constraints: Only one car. Entire vehicle including small mirrors visible. Tires appear only as very thin dark edges at the four wheel arches, never as circular side-facing rims. Top of roof visible; no side panels or bumper faces visible from a lower camera. No text, price labels, badge lettering, logos, license plate characters, watermark, road, floor, ground shadow, cast shadow, glow, smoke or checkerboard drawn into the image. This is a healthy driveable car, no crash damage.
+Subject: An inexpensive stock four-door sedan from the 1990s, subdued blue paint, longer hood and clearly separate rear trunk, simple straight restrained body lines, ordinary narrow black trim, dark window frames. Clean but modest everyday car, a small upgrade from a basic hatchback. No spoiler, no racing livery, no oversized wheels.
+

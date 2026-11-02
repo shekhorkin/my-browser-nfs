@@ -1,7 +1,5 @@
 import type Phaser from 'phaser';
-import blueUrl from '../assets/cars/car-blue.png';
 import redUrl from '../assets/cars/rival-red.png';
-import orangeUrl from '../assets/cars/rival-orange.png';
 import hatchbackUrl from '../assets/cars/traffic/01-hatchback-white.png';
 import sedanUrl from '../assets/cars/traffic/02-sedan-black.png';
 import wagonUrl from '../assets/cars/traffic/03-wagon-gray.png';
@@ -42,9 +40,7 @@ const PLAYER_IMAGES = Object.fromEntries(
 
 const CAR_IMAGES = {
   ...PLAYER_IMAGES,
-  'car-blue': blueUrl,
   'rival-red': redUrl,
-  'rival-orange': orangeUrl,
   ...TRAFFIC_IMAGES,
   ...TRAFFIC_SKIN_IMAGES,
 } as const;
@@ -55,9 +51,8 @@ export type CarSprite = keyof typeof CAR_IMAGES;
 const CAR_ALPHA_THRESHOLD = 16;
 const CAR_BODY_FRAME = 'body';
 
-export function preloadCars(scene: Phaser.Scene, includeTraffic = false): void {
+export function preloadCars(scene: Phaser.Scene): void {
   for (const [key, url] of Object.entries(CAR_IMAGES)) {
-    if (!includeTraffic && (key in TRAFFIC_IMAGES || key in TRAFFIC_SKIN_IMAGES)) continue;
     if (!scene.textures.exists(key)) scene.load.image(key, url);
   }
 }

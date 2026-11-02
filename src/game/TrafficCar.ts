@@ -2,10 +2,12 @@ import Phaser from 'phaser';
 import { PlayerCar } from './PlayerCar';
 import { Brakes } from './Brakes';
 import { LaneChange } from './LaneChange';
+import { coast } from './carMovement';
 import { CutInResponse } from './CutInResponse';
 import { getCarSize, type TrafficSprite } from './carSprites';
 import { TRAFFIC_CAR_PROFILES, type CarPerformance } from './balance/trafficCarBalance';
 import {
+  GAME_VIEW_HEIGHT,
   ROAD_LANE_COUNT, CIVILIAN_TRAFFIC,
   PIXELS_PER_METER, KMH_PER_MPS, OPEN_WORLD_MOVEMENT_SCALE,
   TRAFFIC_MIN_KMH, TRAFFIC_MAX_KMH, TRAFFIC_CRUISE_MIN_SECONDS, TRAFFIC_CRUISE_MAX_SECONDS,
@@ -23,7 +25,7 @@ import {
   OPEN_WORLD_BRAKE_MIN_EFFICIENCY,
   OPEN_WORLD_LANE_CHANGE_MIN_KMH, OPEN_WORLD_LANE_CHANGE_MIN_SECONDS, TRAFFIC_LANE_CHANGE_MIN_SECONDS,
   OPEN_WORLD_RACE_ACCEPT_CHANCE, OPEN_WORLD_RACE_ACCEPT_BLINKS, OPEN_WORLD_RACE_REFUSE_BLINKS,
-  OPEN_WORLD_RACE_PREPARATION,
+  OPEN_WORLD_RACE_PREPARATION, OPEN_WORLD_TUTORIAL_RACE,
 } from './balance/gameBalance';
 
 export interface TrafficPlayerState {
@@ -54,7 +56,7 @@ export interface TrafficSituation {
 }
 
 export class TrafficCar {
-  // Оба режима используют общий расчёт движения, торможения и безопасного обгона.
+  // Трафик и соперники в гонках используют общий расчёт движения, торможения и обгона.
   mode: 'traffic' | 'race' = 'traffic';
   private car!: PlayerCar;
   private laneChange!: LaneChange;
@@ -72,6 +74,9 @@ export class TrafficCar {
   private reactionIncident = false;
   private reactionDelayRemaining = 0;
   private targetSpeed = 0;
+  private tutorialSpeed: number | null = null;
+  private tutorialBrake: { minimumSpeed: number; deceleration: number } | null = null;
+  private tutorialRaceMaximumKmh: number | null = null;
   private cruiseRemaining = 0;
   private isCruising = false;
   private offscreenElapsed = 0;
@@ -104,11 +109,39 @@ export class TrafficCar {
   }
 
   get maximumRaceKmh(): number {
-    return this.performance.maxKmh;
+    return this.mode === 'race' ? this.tutorialRaceMaximumKmh ?? this.performance.maxKmh : this.performance.maxKmh;
+  }
+
+  setTutorialRaceBalance(playerMaximumKmh: number): void {
+    this.tutorialRaceMaximumKmh = Math.min(this.performance.maxKmh,
+      playerMaximumKmh * OPEN_WORLD_TUTORIAL_RACE.maximumSpeedRatio);
+  }
+
+  setTutorialSpeed(kmh: number | null): void {
+    this.tutorialBrake = null;
+    if (kmh === null) {
+      this.tutorialSpeed = null;
+      return;
+    }
+    this.tutorialSpeed = Phaser.Math.Clamp(kmh / KMH_PER_MPS * PIXELS_PER_METER, 0, this.car.maximumForwardSpeed);
+    this.targetSpeed = this.tutorialSpeed;
+    this.car.startDriving(this.tutorialSpeed);
+    this.cutIn?.destroy();
+    this.cutIn = undefined;
+    this.offscreenElapsed = 0;
+    this.isBraking = false;
   }
 
   private get cruiseMaxKmh(): number {
     return Math.min(this.performance.maxKmh, this.civilian ? CIVILIAN_TRAFFIC.maxKmh : TRAFFIC_MAX_KMH);
+  }
+
+  brakeTutorialTo(kmh: number, decelerationKmhPerSecond: number): void {
+    if (this.tutorialSpeed === null || decelerationKmhPerSecond <= 0) return;
+    this.tutorialBrake = {
+      minimumSpeed: Phaser.Math.Clamp(kmh / KMH_PER_MPS * PIXELS_PER_METER, 0, this.tutorialSpeed),
+      deceleration: decelerationKmhPerSecond / KMH_PER_MPS * PIXELS_PER_METER,
+    };
   }
 
   beginPreparation(): void {
@@ -130,9 +163,14 @@ export class TrafficCar {
 
   startRace(): void {
     if (!this.preparation || this.mode === 'race') return;
-    this.setPreparationSpeed(this.maximumRaceKmh);
     this.mode = 'race';
-    this.cutIn = new CutInResponse(this.scene, this.car, this.laneChange, this.brakes);
+    this.setPreparationSpeed(this.maximumRaceKmh);
+    if (this.tutorialRaceMaximumKmh !== null) {
+      this.car.setPerformance({ ...this.performance, maxKmh: this.tutorialRaceMaximumKmh,
+        accelerationMultiplier: this.performance.accelerationMultiplier * OPEN_WORLD_TUTORIAL_RACE.accelerationMultiplier });
+    } else {
+      this.cutIn = new CutInResponse(this.scene, this.car, this.laneChange, this.brakes);
+    }
     this.resetPassPlanning();
   }
 
@@ -141,6 +179,8 @@ export class TrafficCar {
     this.cutIn = undefined;
     this.mode = 'traffic';
     this.preparation = null;
+    this.tutorialRaceMaximumKmh = null;
+    this.car.setPerformance(this.performance);
     this.car.setBoost();
     this.brakes.forceMultiplier = 1;
     this.reactionIncident = false;
@@ -159,9 +199,9 @@ export class TrafficCar {
     return this.car.areMarkerLightsEnabled;
   }
 
-  replyToChallenge(): boolean {
+  replyToChallenge(guaranteedAcceptance = false): boolean {
     if (this.refusedChallenge) return false;
-    const accepted = Phaser.Math.FloatBetween(0, 1) < OPEN_WORLD_RACE_ACCEPT_CHANCE;
+    const accepted = guaranteedAcceptance || Phaser.Math.FloatBetween(0, 1) < OPEN_WORLD_RACE_ACCEPT_CHANCE;
     this.refusedChallenge = !accepted;
     this.car.flashMarkerLights(accepted ? OPEN_WORLD_RACE_ACCEPT_BLINKS : OPEN_WORLD_RACE_REFUSE_BLINKS);
     return accepted;
@@ -197,6 +237,20 @@ export class TrafficCar {
     seconds: number, cameraLeft: number, screenWidth: number, player: TrafficPlayerState,
     others: readonly TrafficPlayerState[] = [], allowRespawn = true
   ): void {
+    if (this.tutorialSpeed !== null) {
+      let distance = this.tutorialSpeed * seconds;
+      if (this.tutorialBrake) {
+        const { minimumSpeed, deceleration } = this.tutorialBrake;
+        const movement = coast(this.tutorialSpeed - minimumSpeed, seconds, deceleration);
+        this.tutorialSpeed = minimumSpeed + movement.speed;
+        distance = minimumSpeed * seconds + movement.distance;
+        this.car.limitForwardSpeed(this.tutorialSpeed);
+        this.isBraking = this.tutorialSpeed > minimumSpeed;
+      }
+      this.body.x += distance * OPEN_WORLD_MOVEMENT_SCALE;
+      this.car.updateMarkerLights(seconds);
+      return;
+    }
     this.vehicles = [player, ...others];
     if (this.civilian && !this.preparation) this.updateCivilianSpeed(seconds);
     const previousPhase = this.cutInPhase;
@@ -646,7 +700,7 @@ export class TrafficCar {
     this.car?.body.destroy();
     this.brakes = new Brakes();
     this.car = new PlayerCar(
-      this.scene, x, this.scene.scale.height / 2,
+      this.scene, x, GAME_VIEW_HEIGHT / 2,
       this.brakes, OPEN_WORLD_MOVEMENT_SCALE, sprite
     );
     const { maxKmh, accelerationMultiplier, shiftSeconds, ...drivetrain } = TRAFFIC_CAR_PROFILES[sprite];
@@ -657,7 +711,7 @@ export class TrafficCar {
       shiftSeconds: Phaser.Math.FloatBetween(shiftSeconds[0], shiftSeconds[1]),
     };
     this.car.setPerformance(this.performance);
-    this.laneChange = new LaneChange(this.car, this.scene.scale.height, laneIndex,
+    this.laneChange = new LaneChange(this.car, GAME_VIEW_HEIGHT, laneIndex,
       () => this.preparation ? OPEN_WORLD_LANE_CHANGE_MIN_SECONDS : TRAFFIC_LANE_CHANGE_MIN_SECONDS);
     this.laneRetryRemaining = 0;
     this.resetPassPlanning();

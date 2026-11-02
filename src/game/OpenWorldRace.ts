@@ -109,4 +109,8 @@ export class OpenWorldRace {
     this.phase = 'finished';
     this.opponent.finishRace();
   }
+
+  forfeit(): void {
+    if (this.phase !== 'finished') this.finish('loss');
+  }
 }

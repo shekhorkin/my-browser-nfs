@@ -1,38 +1,51 @@
-// Стартовые сигналы: время в секундах.
-export const RED_SIGNAL_COUNT = 3;
-export const RED_SIGNAL_INTERVAL = 1;
-export const GREEN_DELAY_MIN = 1;
-export const GREEN_DELAY_MAX = 2;
+// Игровые координаты остаются прежними; масштаб повышает только разрешение кадра и текста.
+export const GAME_VIEW_WIDTH = 960;
+export const GAME_VIEW_HEIGHT = 640;
+export const GAME_RENDER_SCALE = 1.5;
 
-// Валюта: первый завершённый заезд бесплатный, затем действует награда и штраф.
-export const STARTING_MONEY = 1000;
-export const WIN_REWARD = 200;
-export const LOSS_PENALTY = 100;
-
-// Подъезд и зона подготовки перед стартовой линией, в пикселях.
-export const START_APPROACH_DISTANCE = 260;
-export const START_STAGING_DISTANCE = 60;
-// Длина трассы от стартовой линии до финиша, в пикселях.
-export const TRACK_LENGTH = 4000;
-// После остановки камеры финиш находится на 85% ширины экрана.
-export const FINISH_SCREEN_RATIO = 0.85;
-// Скорость плавного приближения камеры к нужному положению, в 1/с.
-export const CAMERA_RESPONSE = 6;
-// Камера при подъезде проходит 30% расстояния, пройденного машиной.
-export const APPROACH_CAMERA_FOLLOW_RATIO = 0.3;
-export const APPROACH_CAMERA_RESPONSE = 3;
-// Положение машины в стартовом ракурсе — доля ширины экрана.
-export const START_CAMERA_PLAYER_RATIO = 0.12;
-export const START_CAMERA_RESPONSE = 4;
-// После финиша машина остаётся ближе к правому краю экрана.
-export const POST_FINISH_SCREEN_RATIO = 0.8;
-export const POST_FINISH_CAMERA_RESPONSE = 4;
 export const LANE_SPACING = 80;
 // Масштаб для отображения скорости: пиксели/с ÷ пиксели/метр × 3.6 = км/ч.
 export const PIXELS_PER_METER = 6;
 
 // Длина машины в игре; высота рассчитывается по пропорциям её PNG без прозрачных полей.
 export const CAR_LENGTH = 96;
+// Реакции на удар передом в зад: разница скоростей в км/ч, время в секундах,
+// амплитуда кузова и зазор для нового контакта — в игровых пикселях.
+export const REAR_END_IMPACT = {
+  lightMaxKmh: 10,
+  strongMinKmh: 60,
+  contactReleaseGap: 2,
+  light: { seconds: 0.15, amplitude: 0, cameraSeconds: 0.15, cameraIntensity: 0.0006 },
+  medium: { seconds: 0.3, amplitude: 2.5, cameraSeconds: 0.3, cameraIntensity: 0.0015 },
+  strong: { seconds: 0.15, amplitude: 2, cameraSeconds: 0.4, cameraIntensity: 0.003 },
+  shakeCycles: 3,
+} as const;
+// Повреждения от столкновений: множители скорости и времени переключения.
+// Темпы замедления задаются в км/ч за секунду.
+export const COLLISION_DAMAGE = {
+  maximumSpeedRatio: 0.75,
+  speedDecayKmhPerSecond: 10,
+  shiftDurationMultiplier: 1.5,
+  brokenDecelerationKmhPerSecond: 15,
+} as const;
+export const CAR_REPAIR_PRICE_RUBLES = 1000;
+// Дым из щелей капота: время в секундах, размеры и скорости — в игровых пикселях.
+export const HOOD_SMOKE = {
+  maxParticles: 24,
+  emitEverySeconds: 0.035,
+  minLifetime: 0.65,
+  maxLifetime: 1,
+  startRadius: 0.9,
+  growthPerSecond: 6.5,
+  driftBackSpeed: 5,
+  spreadSpeed: 3,
+  seamOutwardSpeed: 4,
+  riseSpeed: 8,
+  inheritMotionRatio: 0.9,
+  color: 0x969da3,
+  alpha: 0.28,
+  softLayers: 3,
+} as const;
 // Мигание габаритов: длительность включённого и выключенного состояния в секундах.
 // Смещения огней задаются долями размеров машины от её центра.
 export const CAR_MARKER_LIGHTS = {
@@ -68,13 +81,60 @@ export const ROAD_ASPHALT_BOTTOM = 676;
 export const ROAD_LANE_COUNT = 3;
 // Скорость перемещения по миру относительно показаний приборов и расчёта двигателя.
 export const OPEN_WORLD_MOVEMENT_SCALE = 3.5;
+// Первый шаг обучения: длительность сообщения об успехе в секундах.
+export const OPEN_WORLD_LAUNCH_TUTORIAL = {
+  successSeconds: 2,
+} as const;
+// Учебный объезд: скорости — км/ч, дистанции — мировые пиксели.
+export const OPEN_WORLD_LANE_TUTORIAL = {
+  speedDifferenceKmh: 20,
+  minimumSpeedKmh: 30,
+  minimumSpawnDistance: 360,
+  reactionSeconds: 3,
+  doubleReactionSeconds: 5,
+  passedGap: 20,
+  sprite: 'traffic-hatchback-white',
+  secondSprite: 'traffic-sedan-black',
+} as const;
+// Учебный вызов: скорость — км/ч; зона рисуется в мировых координатах под машинами.
+export const OPEN_WORLD_CHALLENGE_TUTORIAL = {
+  sprite: 'traffic-coupe-silver',
+  speedDifferenceKmh: 15,
+  minimumSpeedKmh: 60,
+  zoneHeightRatio: 0.8,
+  zoneAlpha: 0.16,
+  zoneLineWidth: 2,
+  zoneColor: 0xfacc15,
+  readyColor: 0x22c55e,
+  zoneDepth: 1,
+} as const;
+export const OPEN_WORLD_TUTORIAL_RACE = {
+  maximumSpeedRatio: 0.8,
+  accelerationMultiplier: 0.6,
+  rewardRubles: 500,
+  rewardMessageSeconds: 8,
+} as const;
+// Постановочная авария: скорости — км/ч, замедление — км/ч за секунду, зазор — мировые пиксели.
+export const OPEN_WORLD_CRASH_TUTORIAL = {
+  playerKmh: 130,
+  speedToleranceKmh: 1,
+  approachDifferenceKmh: 20,
+  botFinalKmh: 30,
+  botDecelerationKmhPerSecond: 160,
+  visibleSeconds: 1,
+  screenMargin: 32,
+  brakeGap: 220,
+  stepSeconds: 1 / 120,
+  sprite: 'traffic-sedan-black',
+} as const;
 // Вызов на заезд: разница координат передних бамперов вдоль дороги в пикселях, ставка в рублях.
 export const OPEN_WORLD_RACE_CHALLENGE_DISTANCE = 40;
 export const OPEN_WORLD_RACE_CHALLENGE_SECONDS = 2;
 export const OPEN_WORLD_RACE_ACCEPT_CHANCE = 0.5;
 export const OPEN_WORLD_RACE_ACCEPT_BLINKS = 2;
 export const OPEN_WORLD_RACE_REFUSE_BLINKS = 1;
-export const OPEN_WORLD_RACE_BET = 100;
+export const OPEN_WORLD_RACE_REWARD_RUBLES = 200;
+export const OPEN_WORLD_FREE_DRIVE_HINT_SECONDS = 12;
 // Подготовка заезда с хода: скорости в км/ч, зазоры в пикселях, время в секундах.
 export const OPEN_WORLD_RACE_PREPARATION = {
   startKmh: 100,
@@ -261,7 +321,6 @@ export const DASHBOARD_MAX_RPM = 8000;
 export const DASHBOARD_MAX_KMH = 280;
 
 // Скорости — в пикселях/с, ускорение и замедление — в пикселях/с².
-export const FALSE_START_SPEED = 90;
 export const FRICTION = 110;
 export const BRAKE_FORCE = 550;
 // Во время переключения тяга прерывается; время в секундах.
@@ -295,39 +354,4 @@ export const GEARS = [
   { label: '4', maxSpeed: 350, acceleration: 120, direction: 1 },
   { label: '5', maxSpeed: 400, acceleration: 100, direction: 1 },
   { label: '6', maxSpeed: 440, acceleration: 85, direction: 1 },
-];
-
-export const RIVAL_ACCELERATION = 170;
-export const RIVAL_MAX_SPEED = 300;
-export const SECOND_RIVAL_MAX_SPEED = 480;
-export const SECOND_RIVAL_ACCELERATION = 210;
-
-// Подъезд соперников: задержка в секундах, отступ бампера от линии в пикселях.
-export const RIVAL_APPROACH_DELAY_MIN = 0.1;
-export const RIVAL_APPROACH_DELAY_MAX = 0.8;
-export const RIVAL_START_GAP_MIN = 5;
-export const RIVAL_START_GAP_MAX = 30;
-export const RIVAL_APPROACH_SPEED_MIN = 55;
-export const RIVAL_APPROACH_SPEED_MAX = 100;
-export const RIVAL_APPROACH_ACCELERATION_MIN = 80;
-export const RIVAL_APPROACH_ACCELERATION_MAX = 140;
-export const RIVAL_APPROACH_BRAKE_MIN = 100;
-export const RIVAL_APPROACH_BRAKE_MAX = 190;
-
-// Случайные задержки соперников, в секундах.
-export const RIVAL_REACTION_MIN = 0.2;
-export const RIVAL_REACTION_MAX = 0.6;
-export const RIVAL_SHIFT_SECONDS_MIN = 0.2;
-export const RIVAL_SHIFT_SECONDS_MAX = 0.4;
-// Переключение на 85–98% предельной скорости текущей передачи.
-export const RIVAL_SHIFT_RATIO_MIN = 0.85;
-export const RIVAL_SHIFT_RATIO_MAX = 0.98;
-// Множители относительно максимальной скорости и ускорения конкретного соперника.
-export const RIVAL_GEARS = [
-  { speedRatio: 0.3, accelerationRatio: 1 },
-  { speedRatio: 0.45, accelerationRatio: 0.85 },
-  { speedRatio: 0.6, accelerationRatio: 0.7 },
-  { speedRatio: 0.75, accelerationRatio: 0.6 },
-  { speedRatio: 0.88, accelerationRatio: 0.5 },
-  { speedRatio: 1, accelerationRatio: 0.45 },
 ];
