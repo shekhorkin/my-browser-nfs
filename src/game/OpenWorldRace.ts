@@ -26,10 +26,7 @@ export class OpenWorldRace {
   private resultRemaining: number = RULES.resultSeconds;
   private waitingElapsed = 0;
 
-  constructor(
-    readonly opponent: TrafficCar,
-    private obstacles: { car: TrafficCar; body: TrafficCar['body'] }[]
-  ) {
+  constructor(readonly opponent: TrafficCar) {
     opponent.beginPreparation();
     opponent.setPreparationSpeed(SETTINGS.startKmh);
   }
@@ -68,7 +65,7 @@ export class OpenWorldRace {
     return 'Ничья';
   }
 
-  update(player: TrafficPlayerState, traffic: readonly TrafficCar[], cameraLeft: number, screenWidth: number, seconds = 0, gasPressed = false): void {
+  update(player: TrafficPlayerState, traffic: readonly TrafficCar[], seconds = 0, gasPressed = false): void {
     const rival = this.opponent.state;
     const frontGap = getCarFrontX(player) - getCarFrontX(rival);
     if (this.phase === 'finished') {
@@ -108,17 +105,7 @@ export class OpenWorldRace {
       return;
     }
     if (this.phase === 'clearing') {
-      this.obstacles = this.obstacles.filter(({ car, body }) => {
-        if (!traffic.includes(car) || car.body !== body) return false;
-        const obstacle = car.state;
-        const bothPassed = Math.min(player.x - player.length / 2, rival.x - rival.length / 2)
-          >= obstacle.x + obstacle.length / 2 + SETTINGS.passedGap;
-        const farAhead = obstacle.x - obstacle.length / 2 > cameraLeft + screenWidth
-          && obstacle.x - obstacle.length / 2
-            > Math.max(player.x + player.length / 2, rival.x + rival.length / 2) + SETTINGS.clearAheadDistance;
-        return !bothPassed && !farAhead;
-      });
-      if (this.obstacles.length > 0) return;
+      if (!this.isPreparationRoadClear(player, rival, traffic)) return;
       this.phase = 'staging';
     }
 
@@ -128,6 +115,22 @@ export class OpenWorldRace {
     if (this.phase === 'staging' && isRaceAlignmentReady(player, rival)
       && Math.abs(frontGap) <= SETTINGS.frontAlignmentTolerance
       && relativeKmh <= SETTINGS.relativeSpeedToleranceKmh) this.phase = 'waiting';
+  }
+
+  private isPreparationRoadClear(player: TrafficPlayerState, rival: TrafficPlayerState, traffic: readonly TrafficCar[]): boolean {
+    const lanes = [...player.occupiedLanes, ...rival.occupiedLanes];
+    const firstLane = Math.min(...lanes);
+    const lastLane = Math.max(...lanes);
+    const rear = Math.min(player.x - player.length / 2, rival.x - rival.length / 2) - SETTINGS.passedGap;
+    const front = Math.max(getCarFrontX(player), getCarFrontX(rival)) + SETTINGS.trafficAheadClearance;
+    // Проверяем текущий трафик, включая промежуточную полосу при перестроении соперника.
+    return !traffic.some(car => {
+      if (car === this.opponent) return false;
+      const obstacle = car.state;
+      return obstacle.occupiedLanes.some(lane => lane >= firstLane && lane <= lastLane)
+        && obstacle.x + obstacle.length / 2 >= rear
+        && obstacle.x - obstacle.length / 2 <= front;
+    });
   }
 
   private updatePreparationSway(elapsed: number): void {

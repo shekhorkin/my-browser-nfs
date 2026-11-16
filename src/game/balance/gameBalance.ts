@@ -163,8 +163,6 @@ export const OPEN_WORLD_RACE_PREPARATION = {
   countdownSwayPixels: 4,
   countdownSwaySeconds: 2.4,
   passedGap: 20,
-  // Быстрая помеха больше не задерживает подготовку, уехав за кадр и далеко от обоих.
-  clearAheadDistance: 1000,
 } as const;
 // Пунктирное место для выравнивания перед заездом; размеры — мировые пиксели.
 export const OPEN_WORLD_RACE_ALIGNMENT_ZONE = {

@@ -89,7 +89,6 @@ export class OpenWorldScene extends Phaser.Scene {
   private opponentReturn: { opponent: TrafficCar; body: Phaser.GameObjects.Image; seconds: number } | null = null;
   private challenge: {
     opponent: TrafficCar; body: Phaser.GameObjects.Image; elapsed: number; accepted: boolean | null;
-    obstacles: { car: TrafficCar; body: Phaser.GameObjects.Image }[];
   } | null = null;
   private isPaused = false;
   private laneHoldDirection: -1 | 1 | null = null;
@@ -386,7 +385,7 @@ export class OpenWorldScene extends Phaser.Scene {
       return false;
     });
     if (this.player.isEngineBroken) this.race?.forfeit();
-    this.race?.update(this.getPlayerTrafficState(), this.traffic, this.cameras.main.scrollX, GAME_VIEW_WIDTH, seconds, gasPressed);
+    this.race?.update(this.getPlayerTrafficState(), this.traffic, seconds, gasPressed);
     if (this.isTutorialRace && this.race?.phase === 'finished' && this.race.result === 'win'
       && !playerProgress.tutorialRewardClaimed) {
       playerProgress.money += OPEN_WORLD_TUTORIAL_RACE.rewardRubles;
@@ -835,7 +834,7 @@ export class OpenWorldScene extends Phaser.Scene {
         const race = this.beginTutorialRace(tutorial.opponent);
         race.phase = 'staging';
         tutorial.opponent.setPreparationSpeed(OPEN_WORLD_RACE_PREPARATION.startKmh, true);
-        race.update(this.getPlayerTrafficState(), this.traffic, this.cameras.main.scrollX, GAME_VIEW_WIDTH, 0);
+        race.update(this.getPlayerTrafficState(), this.traffic);
       }
       return;
     }
@@ -853,7 +852,7 @@ export class OpenWorldScene extends Phaser.Scene {
             this.challengeTutorial = null;
             if (this.player.areMarkerLightsEnabled) this.player.toggleMarkerLights();
           }
-          this.openWagerDialog(pending.opponent, pending.obstacles, isTutorial);
+          this.openWagerDialog(pending.opponent, isTutorial);
         }
       }
       return;
@@ -868,24 +867,15 @@ export class OpenWorldScene extends Phaser.Scene {
       this.challenge = null;
       return;
     }
-    const request = this.challenge ??= { opponent, body: opponent.body, elapsed: 0, accepted: null, obstacles: [] };
+    const request = this.challenge ??= { opponent, body: opponent.body, elapsed: 0, accepted: null };
     request.elapsed += seconds;
     if (request.elapsed < OPEN_WORLD_RACE_CHALLENGE_SECONDS) return;
-    request.obstacles = this.visibleObstacles(opponent);
     request.accepted = opponent.replyToChallenge(tutorial?.opponent === opponent);
     if (tutorial) tutorial.phase = 'reply';
     this.challengeReady = false;
   }
 
-  private visibleObstacles(opponent: TrafficCar): { car: TrafficCar; body: Phaser.GameObjects.Image }[] {
-    const left = this.cameras.main.scrollX;
-    return this.traffic.filter(car => car !== opponent
-      && car.body.x + car.body.displayWidth / 2 >= left
-      && car.body.x - car.body.displayWidth / 2 <= left + GAME_VIEW_WIDTH)
-      .map(car => ({ car, body: car.body }));
-  }
-
-  private openWagerDialog(opponent: TrafficCar, obstacles = this.visibleObstacles(opponent), tutorial = false): void {
+  private openWagerDialog(opponent: TrafficCar, tutorial = false): void {
     if (this.wagerOverlay) return;
     const dialog = document.createElement('dialog');
     dialog.className = 'wager-dialog';
@@ -911,9 +901,9 @@ export class OpenWorldScene extends Phaser.Scene {
         if (this.wagerOverlay !== dialog) return;
         this.closeWagerDialog();
         if (index === 0 && !this.race && this.traffic.includes(opponent)) {
-          if (tutorial) this.beginTutorialRace(opponent, obstacles);
+          if (tutorial) this.beginTutorialRace(opponent);
           else {
-            this.race = new OpenWorldRace(opponent, obstacles);
+            this.race = new OpenWorldRace(opponent);
             this.isTutorialRace = false;
           }
           this.challengeReady = false;
@@ -930,10 +920,10 @@ export class OpenWorldScene extends Phaser.Scene {
     dialog.showModal();
   }
 
-  private beginTutorialRace(opponent: TrafficCar, obstacles = this.visibleObstacles(opponent)): OpenWorldRace {
+  private beginTutorialRace(opponent: TrafficCar): OpenWorldRace {
     opponent.setTutorialSpeed(null);
     opponent.setTutorialRaceBalance(this.player.maximumForwardSpeed / PIXELS_PER_METER * KMH_PER_MPS);
-    this.race = new OpenWorldRace(opponent, obstacles);
+    this.race = new OpenWorldRace(opponent);
     this.isTutorialRace = true;
     this.challengeReady = false;
     return this.race;
