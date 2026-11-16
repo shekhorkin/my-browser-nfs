@@ -135,6 +135,12 @@ export const OPEN_WORLD_RACE_ACCEPT_BLINKS = 2;
 export const OPEN_WORLD_RACE_REFUSE_BLINKS = 1;
 export const OPEN_WORLD_RACE_REWARD_RUBLES = 200;
 export const OPEN_WORLD_FREE_DRIVE_HINT_SECONDS = 12;
+// Возврат выбранного соперника при вызове и выравнивании: секунды за левым краем,
+// отступ при переносе — в мировых пикселях за правым краем экрана.
+export const OPEN_WORLD_OPPONENT_RETURN = {
+  offscreenSeconds: 1,
+  aheadDistance: 80,
+} as const;
 // Подготовка заезда с хода: скорости в км/ч, зазоры в пикселях, время в секундах.
 export const OPEN_WORLD_RACE_PREPARATION = {
   startKmh: 100,
@@ -145,6 +151,16 @@ export const OPEN_WORLD_RACE_PREPARATION = {
   passedGap: 20,
   // Быстрая помеха больше не задерживает подготовку, уехав за кадр и далеко от обоих.
   clearAheadDistance: 1000,
+} as const;
+// Пунктирное место для выравнивания перед заездом; размеры — мировые пиксели.
+export const OPEN_WORLD_RACE_ALIGNMENT_ZONE = {
+  heightRatio: 0.8,
+  lineWidth: 2,
+  dashLength: 12,
+  dashGap: 8,
+  waitingColor: 0xfacc15,
+  readyColor: 0x22c55e,
+  depth: 1,
 } as const;
 // Заезд с хода: время в секундах, допустимое опережение переднего бампера в пикселях.
 export const OPEN_WORLD_RACE_RULES = {
@@ -197,7 +213,7 @@ export const TRAFFIC_CRUISE_MAX_SECONDS = 7;
 export const TRAFFIC_SPEED_TOLERANCE_KMH = 1;
 export const TRAFFIC_SHIFT_UP_RATIO = 0.9;
 export const TRAFFIC_SHIFT_DOWN_RATIO = 0.8;
-export const TRAFFIC_OFFSCREEN_SECONDS = 15;
+export const TRAFFIC_OFFSCREEN_SECONDS = 5;
 // Первое появление внутри кадра, последующие — за правым краем (отступ в пикселях).
 export const TRAFFIC_INITIAL_SCREEN_RATIO = 0.85;
 export const TRAFFIC_SPAWN_AHEAD_DISTANCE = 180;

@@ -7,6 +7,17 @@ export function getCarFrontX(car: Pick<TrafficPlayerState, 'x' | 'length' | 'ang
   return car.x + Math.cos(car.angle * Math.PI / 180) * car.length / 2;
 }
 
+// Одно условие готовности для отсчёта и цвета зоны на дороге.
+export function isRaceAlignmentReady(player: TrafficPlayerState, rival: TrafficPlayerState): boolean {
+  const playerKmh = player.speedX / OPEN_WORLD_MOVEMENT_SCALE / PIXELS_PER_METER * KMH_PER_MPS;
+  const rivalKmh = rival.speedX / OPEN_WORLD_MOVEMENT_SCALE / PIXELS_PER_METER * KMH_PER_MPS;
+  return player.occupiedLanes.length === 1 && rival.occupiedLanes.length === 1
+    && Math.abs(player.occupiedLanes[0] - rival.occupiedLanes[0]) === 1
+    && Math.abs(getCarFrontX(player) - getCarFrontX(rival)) <= SETTINGS.alignmentGap
+    && Math.abs(playerKmh - SETTINGS.startKmh) <= SETTINGS.speedToleranceKmh
+    && Math.abs(rivalKmh - SETTINGS.startKmh) <= SETTINGS.speedToleranceKmh;
+}
+
 export class OpenWorldRace {
   phase: 'clearing' | 'staging' | 'countdown' | 'racing' | 'finished' = 'clearing';
   result: 'win' | 'loss' | 'false-start' | 'draw' | null = null;
@@ -93,15 +104,9 @@ export class OpenWorldRace {
       this.phase = 'staging';
     }
 
-    const playerKmh = player.speedX / OPEN_WORLD_MOVEMENT_SCALE / PIXELS_PER_METER * KMH_PER_MPS;
-    const rivalKmh = rival.speedX / OPEN_WORLD_MOVEMENT_SCALE / PIXELS_PER_METER * KMH_PER_MPS;
     // Скорость соперника постоянна: игрок сам догоняет его и выравнивается рядом.
     this.opponent.setPreparationSpeed(SETTINGS.startKmh, true);
-    const adjacent = player.occupiedLanes.length === 1 && rival.occupiedLanes.length === 1
-      && Math.abs(player.occupiedLanes[0] - rival.occupiedLanes[0]) === 1;
-    if (this.phase === 'staging' && adjacent && Math.abs(frontGap) <= SETTINGS.alignmentGap
-      && Math.abs(playerKmh - SETTINGS.startKmh) <= SETTINGS.speedToleranceKmh
-      && Math.abs(rivalKmh - SETTINGS.startKmh) <= SETTINGS.speedToleranceKmh) this.phase = 'countdown';
+    if (this.phase === 'staging' && isRaceAlignmentReady(player, rival)) this.phase = 'countdown';
   }
 
   private finish(result: NonNullable<OpenWorldRace['result']>): void {

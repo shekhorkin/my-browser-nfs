@@ -45,6 +45,9 @@ const PlayerCar = loadLogic('PlayerCar.ts', 'PlayerCar', {
   setCarSprite: () => {},
 });
 const getCarFrontX = loadLogic('OpenWorldRace.ts', 'getCarFrontX', {});
+const isRaceAlignmentReady = loadLogic('OpenWorldRace.ts', 'isRaceAlignmentReady', {
+  ...balance, SETTINGS: balance.OPEN_WORLD_RACE_PREPARATION,
+});
 const OpenWorldRace = loadLogic('OpenWorldRace.ts', 'OpenWorldRace', {
   ...balance, SETTINGS: balance.OPEN_WORLD_RACE_PREPARATION, RULES: balance.OPEN_WORLD_RACE_RULES,
 });
@@ -67,7 +70,7 @@ beforeEach(() => {
   playerProgress.ownedCars = { 'starter-nissan': 'healthy' };
 });
 const OpenWorldScene = loadLogic('OpenWorldScene.ts', 'OpenWorldScene', {
-  ...balance, ...collision, ...profiles, ...progress, Phaser, getCarFrontX, TrafficCar, OpenWorldRace,
+  ...balance, ...collision, ...profiles, ...progress, Phaser, getCarFrontX, isRaceAlignmentReady, TrafficCar, OpenWorldRace,
   PlayerCar, Brakes, LaneChange, Dashboard: class { update() {} setRpmHighlighted() {} },
   getCarSize: () => ({ width: 96, height: 42 }),
 });
@@ -653,11 +656,14 @@ function createTutorialScene(id = 'starter-nissan') {
 function createGraphicsStub() {
   return {
     rectangles: [],
+    lines: [],
     setDepth(value) { this.depth = value; return this; },
-    clear() { this.rectangles = []; return this; },
+    clear() { this.rectangles = []; this.lines = []; return this; },
     fillStyle(color) { this.color = color; return this; },
     fillRect(x, y, width, height) { this.rectangles.push({ x, y, width, height, color: this.color }); return this; },
-    lineStyle() { return this; }, strokeRect() { return this; }, fillCircle() { return this; },
+    lineStyle(_width, color) { this.lineColor = color; return this; },
+    lineBetween(x1, y1, x2, y2) { this.lines.push({ x1, y1, x2, y2, color: this.lineColor }); return this; },
+    strokeRect() { return this; }, fillCircle() { return this; },
     setPosition() { return this; }, setAngle() { return this; }, setVisible(value) { this.visible = value; return this; },
     destroy() { this.destroyed = true; },
   };
@@ -701,7 +707,7 @@ test('pressing gas immediately shows the second hint and an early A press is not
   scene.update(0, 100);
   assert.equal(scene.player.currentGear, 'N');
   assert.equal(scene.player.body.x, position);
-  assert.equal(scene.raceMessage.text, 'Нажми A, чтобы включить первую передачу.');
+  assert.equal(scene.raceMessage.text, 'Удерживай стрелку в зеленой зоне и нажми A, чтобы включить первую передачу.');
   scene.shiftUpKey.justDown = true;
   scene.update(0, 10);
   assert.equal(scene.player.currentGear, '1');
@@ -900,7 +906,7 @@ test('the challenge opponent enters offscreen and its zone moves with it on eith
     const tutorial = scene.challengeTutorial;
     const opponent = tutorial.opponent;
     assert.ok(opponent.body.x - opponent.body.displayWidth / 2 > scene.cameras.main.scrollX + balance.GAME_VIEW_WIDTH);
-    assert.equal(Math.abs(opponent.state.occupiedLanes[0] - tutorial.lane), 1);
+    assert.equal(Math.abs(opponent.state.occupiedLanes[0] - scene.laneChange.lane), 1);
     scene.updateView();
     const before = scene.challengeZone.rectangles[0];
     assert.equal(before.color, balance.OPEN_WORLD_CHALLENGE_TUTORIAL.zoneColor);
@@ -922,6 +928,41 @@ test('the challenge opponent enters offscreen and its zone moves with it on eith
     assert.equal(scene.raceMessage.text, 'Нажми F, чтобы предложить гонку.');
     assert.equal(scene.challengeZone.rectangles[0].color, balance.OPEN_WORLD_CHALLENGE_TUTORIAL.zoneColor);
   }
+});
+
+test('the invitation follows a double lane change and requires a fresh full wait in the new zone', () => {
+  const scene = startChallengeTutorial();
+  const opponent = scene.challengeTutorial.opponent;
+  alignChallengeZone(scene);
+  scene.player.toggleMarkerLights();
+  scene.challengeReady = true;
+  scene.updateChallenge(1);
+  assert.equal(scene.challenge.elapsed, 1);
+  scene.updateView();
+  const firstZone = scene.challengeZone.rectangles[0];
+  const initialLane = scene.laneChange.lane;
+  const direction = initialLane === 0 ? 1 : -1;
+  // Объезжаем позади соперника, чтобы не проехать через его кузов.
+  scene.player.body.x -= 300;
+  assert.equal(scene.laneChange.tryStart(direction), true);
+  assert.equal(scene.laneChange.tryExtend(direction), true);
+  scene.updateView();
+  const nextZone = scene.challengeZone.rectangles[0];
+  assert.equal(nextZone.y - firstZone.y, direction * balance.LANE_SPACING * 2);
+  assert.equal(nextZone.color, balance.OPEN_WORLD_CHALLENGE_TUTORIAL.zoneColor);
+  scene.updateChallenge(0.1);
+  assert.equal(scene.challenge, null);
+  while (scene.laneChange.isActive) scene.updateWorld(1 / 60, false, false);
+  assert.equal(scene.laneChange.lane, 2 - initialLane);
+  alignChallengeZone(scene);
+  scene.updateView();
+  assert.equal(scene.isInChallengeZone(), true);
+  assert.equal(scene.challengeZone.rectangles[0].color, balance.OPEN_WORLD_CHALLENGE_TUTORIAL.readyColor);
+  scene.updateChallenge(balance.OPEN_WORLD_RACE_CHALLENGE_SECONDS - 0.01);
+  assert.equal(scene.challenge.accepted, null);
+  scene.updateChallenge(0.01);
+  assert.equal(scene.challenge.accepted, true);
+  assert.equal(scene.challenge.opponent, opponent);
 });
 
 test('F outside the marked zone is ignored and does not activate a challenge later', () => {
@@ -1917,7 +1958,8 @@ test('loss, false start and draw show the correct tutorial retry message and fre
       assert.equal(scene.player.currentSpeed, velocity);
       scene.updateView();
       assert.match(scene.raceMessage.text, /Подъедь в отмеченную зону.*100 км/);
-      assert.equal(scene.challengeZone.rectangles.length, 1);
+      assert.equal(scene.challengeZone.rectangles.length, 0);
+      assert.ok(scene.challengeZone.lines.length > 0);
       alignChallengeZone(scene);
       assert.equal(scene.race.opponent, replacement);
       assert.equal(scene.race.phase, 'countdown');
@@ -1981,10 +2023,10 @@ test('retry replaces a distant opponent with an offscreen car and waits for its 
     assert.equal(scene.player.areMarkerLightsEnabled, false);
     assert.equal(scene.race, null);
     assert.equal(tutorial.phase, 'align');
-    const before = scene.challengeZone.rectangles[0];
+    const before = scene.challengeZone.lines[0];
     opponent.body.x += 50;
     scene.updateView();
-    assert.equal(scene.challengeZone.rectangles[0].x - before.x, 50);
+    assert.equal(scene.challengeZone.lines[0].x1 - before.x1, 50);
     scene.player.startDriving(speed(100));
     scene.update(0, 0);
     assert.equal(scene.race, null);
@@ -1994,6 +2036,7 @@ test('retry replaces a distant opponent with an offscreen car and waits for its 
     assert.equal(scene.race.phase, 'countdown');
     assert.equal(scene.challengeTutorial, null);
     assert.equal(scene.challengeZone.rectangles.length, 0);
+    assert.equal(scene.challengeZone.lines.length, 0);
     assert.equal(scene.player.areMarkerLightsEnabled, false);
     scene.race.countdownRemaining = 0;
     scene.updateWorld(0, false, false);
@@ -2412,20 +2455,20 @@ test('the A prompt stays after leaving the launch zone while an incorrect start 
   const scene = createTutorialScene();
   scene.cursors.up.isDown = true;
   scene.update(0, 600);
-  assert.match(scene.raceMessage.text, /Нажми A/);
+  assert.match(scene.raceMessage.text, /нажми A/i);
   scene.update(0, 200);
   assert.equal(scene.player.isGoodLaunchRpm, false);
-  assert.equal(scene.raceMessage.text, 'Нажми A, чтобы включить первую передачу.');
+  assert.equal(scene.raceMessage.text, 'Удерживай стрелку в зеленой зоне и нажми A, чтобы включить первую передачу.');
   scene.shiftUpKey = { justDown: true };
   scene.update(0, 0);
   assert.equal(scene.player.currentGear, 'N');
   scene.cursors.up.isDown = false;
   scene.update(0, 150);
-  assert.match(scene.raceMessage.text, /Нажми A/);
+  assert.match(scene.raceMessage.text, /нажми A/i);
   assert.equal(scene.player.currentGear, 'N');
   scene.update(0, 2000);
   assert.equal(scene.player.isGoodLaunchRpm, false);
-  assert.match(scene.raceMessage.text, /Нажми A/);
+  assert.match(scene.raceMessage.text, /нажми A/i);
 });
 
 test('the displayed RPM zone follows each car launch and shift settings and matches the physics', () => {
@@ -2464,4 +2507,200 @@ test('the dashboard moves the green arc after first gear and redraws only when i
   assert.equal(track.clears, 2);
   assert.ok(track.arcs[2].from > neutralArc.to);
   assert.ok(track.arcs[0].from < neutralArc.from && track.arcs[0].to > track.arcs[2].to);
+});
+
+function createOpponentReturnScene(phase = 'invite') {
+  const scene = createTutorialScene();
+  scene.launchTutorial = 'done';
+  scene.startChallengeTutorial();
+  scene.challengeTutorial.phase = phase;
+  scene.updateTrafficSpawning = () => {};
+  const opponent = scene.challengeTutorial.opponent;
+  opponent.body.x = scene.cameras.main.scrollX - 10000;
+  return { scene, opponent };
+}
+
+test('opponent return waits one second behind the screen and preserves the invitation car and its zone', () => {
+  const { scene, opponent } = createOpponentReturnScene();
+  const tutorial = scene.challengeTutorial;
+  const body = opponent.body, car = opponent.car, performance = opponent.performance;
+  const before = { speed: opponent.state.speedX, gear: car.currentGear, rpm: car.currentRpm, tutorialSpeed: opponent.tutorialSpeed };
+  const oldX = body.x;
+  scene.updateOpponentReturn(0.99);
+  assert.equal(body.x, oldX);
+  scene.updateOpponentReturn(0.02);
+  const right = scene.cameras.main.scrollX + balance.GAME_VIEW_WIDTH;
+  assert.equal(body.x - body.displayWidth / 2, right + balance.OPEN_WORLD_OPPONENT_RETURN.aheadDistance);
+  assert.equal(opponent.body, body);
+  assert.equal(opponent.car, car);
+  assert.equal(opponent.performance, performance);
+  assert.equal(scene.challengeTutorial, tutorial);
+  assert.deepEqual({ speed: opponent.state.speedX, gear: car.currentGear, rpm: car.currentRpm, tutorialSpeed: opponent.tutorialSpeed }, before);
+  assert.equal(opponent.offscreenElapsed, 0);
+  scene.drawChallengeZone();
+  assert.ok(scene.challengeZone.rectangles[0].x > right);
+});
+
+test('opponent return resets its timer on partial re-entry and never repeats while the car is ahead', () => {
+  const { scene, opponent } = createOpponentReturnScene();
+  const left = scene.cameras.main.scrollX;
+  scene.updateOpponentReturn(0.8);
+  opponent.body.x = left - opponent.body.displayWidth / 2 + 1;
+  scene.updateOpponentReturn(0.5);
+  assert.equal(scene.opponentReturn.seconds, 0);
+  opponent.body.x = left - 10000;
+  scene.updateOpponentReturn(0.8);
+  assert.ok(opponent.body.x < left);
+  scene.updateOpponentReturn(0.21);
+  const x = opponent.body.x;
+  for (let i = 0; i < 10; i++) scene.updateOpponentReturn(1);
+  assert.equal(opponent.body.x, x);
+  assert.equal(scene.opponentReturn.seconds, 0);
+});
+
+test('opponent return finds a free position in every occupied lane without rerolling the car', () => {
+  const { scene, opponent } = createOpponentReturnScene();
+  const right = scene.cameras.main.scrollX + balance.GAME_VIEW_WIDTH;
+  const x = right + balance.OPEN_WORLD_OPPONENT_RETURN.aheadDistance + opponent.body.displayWidth / 2;
+  const blocker = new TrafficCar(scene, 0, balance.GAME_VIEW_WIDTH, opponent.laneChange.lane,
+    { sprite: 'traffic-hatchback-white', x });
+  blocker.setTutorialSpeed(0);
+  scene.traffic.push(blocker);
+  scene.updateOpponentReturn(1.01);
+  assert.ok(opponent.body.x >= blocker.body.x
+    + (opponent.body.displayWidth + blocker.body.displayWidth) / 2 + balance.CIVILIAN_TRAFFIC.spawnClearance);
+  assert.equal(scene.traffic.length, 2);
+});
+
+test('opponent return keeps a normal flashing target after the nearby invitation resets', () => {
+  const { scene, opponent } = createOpponentReturnScene();
+  scene.challengeTutorial = null;
+  scene.cameras.main.scrollX = scene.player.body.x - balance.GAME_VIEW_WIDTH / 2;
+  opponent.body.x = getCarFrontX(scene.getPlayerTrafficState()) - opponent.body.displayWidth / 2;
+  scene.player.toggleMarkerLights();
+  scene.challengeReady = true;
+  scene.updateChallenge(0.1);
+  assert.equal(scene.challenge.opponent, opponent);
+  scene.updateOpponentReturn(0);
+  opponent.body.x = scene.cameras.main.scrollX - 10000;
+  scene.updateOpponentReturn(0.8);
+  scene.updateChallenge(0.01);
+  assert.equal(scene.challenge, null);
+  scene.updateOpponentReturn(0.21);
+  assert.ok(opponent.body.x - opponent.body.displayWidth / 2 > scene.cameras.main.scrollX + balance.GAME_VIEW_WIDTH);
+  scene.player.body.x = getCarFrontX(opponent.state) - scene.player.body.displayWidth / 2;
+  scene.cameras.main.scrollX = scene.player.body.x - balance.GAME_VIEW_WIDTH / 2;
+  scene.updateChallenge(0.1);
+  assert.equal(scene.challenge.opponent, opponent);
+  scene.player.toggleMarkerLights();
+  scene.updateOpponentReturn(0);
+  assert.equal(scene.opponentReturn, null);
+});
+
+test('opponent return applies during both retry alignment and race staging, not during countdown or racing', () => {
+  for (const phase of ['align', 'staging']) {
+    const { scene, opponent } = createOpponentReturnScene('align');
+    if (phase === 'staging') {
+      scene.challengeTutorial = null;
+      scene.race = new OpenWorldRace(opponent, []);
+      scene.race.phase = 'staging';
+      opponent.setTutorialSpeed(null);
+      opponent.setPreparationSpeed(100, true);
+    }
+    const before = opponent.state.speedX;
+    scene.updateOpponentReturn(1.01);
+    assert.ok(opponent.body.x > scene.cameras.main.scrollX + balance.GAME_VIEW_WIDTH);
+    assert.equal(opponent.state.speedX, before);
+    assert.equal(opponent.mode, 'traffic');
+  }
+  for (const phase of ['clearing', 'countdown', 'racing', 'finished']) {
+    const { scene, opponent } = createOpponentReturnScene();
+    scene.race = new OpenWorldRace(opponent, []);
+    scene.race.phase = phase;
+    const x = opponent.body.x;
+    scene.updateOpponentReturn(2);
+    assert.equal(opponent.body.x, x, phase);
+    assert.equal(scene.opponentReturn, null);
+  }
+});
+
+test('opponent return is disabled for ordinary traffic, refusals, breakdown and removed targets', () => {
+  for (const mode of ['ordinary', 'refusal', 'broken', 'removed']) {
+    const { scene, opponent } = createOpponentReturnScene();
+    if (mode === 'ordinary') scene.challengeTutorial = null;
+    if (mode === 'refusal') opponent.refusedChallenge = true;
+    if (mode === 'broken') scene.player.breakEngine();
+    if (mode === 'removed') scene.traffic = [];
+    const x = opponent.body.x;
+    scene.updateOpponentReturn(2);
+    assert.equal(opponent.body.x, x, mode);
+    assert.equal(scene.opponentReturn, null);
+  }
+});
+
+test('opponent return timer freezes on pause and dialogs and clears on shutdown', () => {
+  const { scene, opponent } = createOpponentReturnScene();
+  scene.updateOpponentReturn(0.7);
+  const x = opponent.body.x;
+  scene.isPaused = true;
+  scene.update(0, 5000);
+  assert.equal(scene.opponentReturn.seconds, 0.7);
+  assert.equal(opponent.body.x, x);
+  scene.isPaused = false;
+  scene.wagerOverlay = {};
+  scene.update(0, 5000);
+  assert.equal(scene.opponentReturn.seconds, 0.7);
+  scene.wagerOverlay = null;
+  scene.clearCollisionEffects();
+  assert.equal(scene.opponentReturn, null);
+});
+
+test('opponent return during real scene updates does not create swept collisions and keeps the staging target', () => {
+  for (const fps of [15, 60, 120]) {
+    const { scene, opponent } = createOpponentReturnScene();
+    scene.challengeTutorial = null;
+    opponent.setTutorialSpeed(null);
+    scene.player.startDriving(speed(180));
+    scene.player.body.x = 10000;
+    scene.cursors.up.isDown = true;
+    scene.updateCamera = () => { scene.cameras.main.scrollX = scene.player.body.x - balance.GAME_VIEW_WIDTH / 2; };
+    scene.race = new OpenWorldRace(opponent, []);
+    scene.race.phase = 'staging';
+    opponent.setPreparationSpeed(100, true);
+    const body = opponent.body;
+    let returnedAt = null;
+    for (let frame = 0; frame < fps * 1.2; frame++) {
+      scene.update(0, 1000 / fps);
+      if (returnedAt === null && body.x - body.displayWidth / 2 > scene.cameras.main.scrollX + balance.GAME_VIEW_WIDTH) {
+        returnedAt = (frame + 1) / fps;
+      }
+      assert.equal(scene.player.hasCollisionDamage, false);
+      assert.equal(scene.player.isEngineBroken, false);
+      assert.equal(scene.race.phase, 'staging');
+      assert.equal(opponent.body, body);
+    }
+    assert.ok(returnedAt >= 1 - 1e-8 && returnedAt <= 1 + 1 / fps + 1e-8, String(returnedAt));
+  }
+});
+
+test('staging return stays just beyond the right edge when the player is much faster', () => {
+  const { scene, opponent } = createOpponentReturnScene();
+  scene.player = createPlayer('dodge-challenger');
+  scene.player.body.x = 10000;
+  scene.player.startDriving(speed(264));
+  scene.laneChange = new LaneChange(scene.player, balance.GAME_VIEW_HEIGHT);
+  scene.challengeTutorial = null;
+  scene.race = new OpenWorldRace(opponent, []);
+  scene.race.phase = 'staging';
+  opponent.setTutorialSpeed(null);
+  opponent.setPreparationSpeed(100, true);
+  scene.updateCamera = OpenWorldScene.prototype.updateCamera;
+  scene.cameraOffsetX = scene.getCameraOffset(264);
+  scene.updateCamera(0);
+  // Соперник выравнивается из той же полосы, в которой едет быстрый игрок.
+  opponent.laneChange = new LaneChange(opponent.car, balance.GAME_VIEW_HEIGHT, 1);
+  const right = scene.cameras.main.scrollX + balance.GAME_VIEW_WIDTH;
+  scene.updateOpponentReturn(1.01);
+  assert.equal(opponent.body.x - opponent.body.displayWidth / 2,
+    right + balance.OPEN_WORLD_OPPONENT_RETURN.aheadDistance);
 });

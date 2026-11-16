@@ -6,7 +6,7 @@ import { TrafficCar, type TrafficPlayerState } from './TrafficCar';
 import { LaneChange } from './LaneChange';
 import { playerProgress, selectStarterCar, repairSelectedCar, repairCar, selectOwnedCar } from './playerProgress';
 import { PLAYER_CARS, STARTER_CAR_IDS, type PlayerCarId } from './balance/playerCarBalance';
-import { OpenWorldRace, getCarFrontX } from './OpenWorldRace';
+import { OpenWorldRace, getCarFrontX, isRaceAlignmentReady } from './OpenWorldRace';
 import { getRearEndPositionLimit, getRearEndImpact, isRearEndContact, getRearEndCorners } from './rearEndCollision';
 import { preloadCars, TRAFFIC_SPRITES, getCarSize, setCarSprite, RARE_TRUCK_SPRITE } from './carSprites';
 import {
@@ -16,8 +16,8 @@ import {
   OPEN_WORLD_DOUBLE_LANE_CHANGE_HOLD_SECONDS,
   OPEN_WORLD_LAUNCH_TUTORIAL, OPEN_WORLD_LANE_TUTORIAL, OPEN_WORLD_CHALLENGE_TUTORIAL,
   OPEN_WORLD_RACE_CHALLENGE_DISTANCE, OPEN_WORLD_RACE_CHALLENGE_SECONDS, OPEN_WORLD_RACE_REWARD_RUBLES,
-  OPEN_WORLD_FREE_DRIVE_HINT_SECONDS,
-  OPEN_WORLD_RACE_PREPARATION, OPEN_WORLD_TUTORIAL_RACE,
+  OPEN_WORLD_FREE_DRIVE_HINT_SECONDS, OPEN_WORLD_OPPONENT_RETURN,
+  OPEN_WORLD_RACE_PREPARATION, OPEN_WORLD_TUTORIAL_RACE, OPEN_WORLD_RACE_ALIGNMENT_ZONE,
   OPEN_WORLD_CRASH_TUTORIAL, CAR_REPAIR_PRICE_RUBLES,
   TRAFFIC_SPAWN_AHEAD_DISTANCE, CIVILIAN_TRAFFIC, RARE_TRAFFIC_TRUCK,
   OPEN_WORLD_CAMERA_STOP_OFFSET_RATIO, OPEN_WORLD_CAMERA_CENTER_KMH, OPEN_WORLD_CAMERA_RESPONSE,
@@ -66,7 +66,7 @@ export class OpenWorldScene extends Phaser.Scene {
   private laneTutorial: {
     cars: TrafficCar[]; lane: number; hasChangedLane: boolean; doubleStarted: boolean; retrying: boolean;
   } | null = null;
-  private challengeTutorial: { opponent: TrafficCar; lane: number; phase: 'approach' | 'invite' | 'reply' | 'align' } | null = null;
+  private challengeTutorial: { opponent: TrafficCar; phase: 'approach' | 'invite' | 'reply' | 'align' } | null = null;
   private challengeZone?: Phaser.GameObjects.Graphics;
   private isTutorialRace = false;
   private crashWarningShown = false;
@@ -80,6 +80,7 @@ export class OpenWorldScene extends Phaser.Scene {
   private race: OpenWorldRace | null = null;
   private raceMessage!: Phaser.GameObjects.Text;
   private challengeReady = false;
+  private opponentReturn: { opponent: TrafficCar; body: Phaser.GameObjects.Image; seconds: number } | null = null;
   private challenge: {
     opponent: TrafficCar; body: Phaser.GameObjects.Image; elapsed: number; accepted: boolean | null;
     obstacles: { car: TrafficCar; body: Phaser.GameObjects.Image }[];
@@ -133,6 +134,7 @@ export class OpenWorldScene extends Phaser.Scene {
     this.race = null;
     this.challengeReady = false;
     this.challenge = null;
+    this.opponentReturn = null;
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.closeWagerDialog, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.clearCollisionEffects, this);
     this.laneHoldDirection = null;
@@ -319,13 +321,15 @@ export class OpenWorldScene extends Phaser.Scene {
     this.updateCamera(seconds);
     const preparing = this.race?.isPreparing ?? false;
     if (preparing) {
-      // При подготовке ушедшие назад машины удаляются, а не переносятся вперёд через 15 секунд.
+      // При подготовке ушедшие назад машины удаляются сразу, без ожидания таймера за экраном.
       this.traffic = this.traffic.filter(car => {
         if (car === this.race!.opponent || car.body.x + car.body.displayWidth / 2 >= this.cameras.main.scrollX) return true;
         car.destroy();
         return false;
       });
     }
+    // Переносим до снимка позиций, чтобы телепорт не считался проездом сквозь игрока.
+    this.updateOpponentReturn(seconds);
     const trafficBefore = this.traffic.map(car => ({ car, body: car.body, state: car.state }));
     const trafficStates = trafficBefore.map(({ state }) => state);
     this.traffic.forEach((car, index) => {
@@ -488,7 +492,7 @@ export class OpenWorldScene extends Phaser.Scene {
     opponent.setTutorialSpeed(retry ? OPEN_WORLD_RACE_PREPARATION.startKmh
       : Math.max(settings.minimumSpeedKmh, playerKmh - settings.speedDifferenceKmh));
     this.traffic.push(opponent);
-    this.challengeTutorial = { opponent, lane, phase: retry ? 'align' : 'approach' };
+    this.challengeTutorial = { opponent, phase: retry ? 'align' : 'approach' };
     this.challengeReady = false;
     this.challenge = null;
     this.challengeZone ??= this.add.graphics().setDepth(settings.zoneDepth);
@@ -496,7 +500,8 @@ export class OpenWorldScene extends Phaser.Scene {
 
   private isInChallengeZone(): boolean {
     const tutorial = this.challengeTutorial;
-    return tutorial !== null && !this.laneChange.isActive && this.laneChange.lane === tutorial.lane
+    return tutorial !== null && !this.laneChange.isActive
+      && this.laneChange.lane === this.getOpponentZoneLane(tutorial.opponent)
       && this.isChallengeNearby(tutorial.opponent)
       && (tutorial.phase !== 'align' || Math.abs(getCarFrontX(tutorial.opponent.state)
         - getCarFrontX(this.getPlayerTrafficState())) <= OPEN_WORLD_RACE_PREPARATION.alignmentGap
@@ -505,21 +510,63 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private drawChallengeZone(): void {
+    const aligning = this.race?.phase === 'staging' ? this.race.opponent
+      : !this.race && this.challengeTutorial?.phase === 'align' ? this.challengeTutorial.opponent : null;
+    if (aligning) {
+      this.drawAlignmentZone(aligning);
+      return;
+    }
     const graphics = this.challengeZone;
     if (!graphics) return;
     graphics.clear();
     const tutorial = this.challengeTutorial;
-    if (!tutorial || tutorial.phase === 'reply') return;
+    if (this.race || !tutorial || tutorial.phase === 'reply') return;
     const settings = OPEN_WORLD_CHALLENGE_TUTORIAL;
-    const gap = tutorial.phase === 'align' ? OPEN_WORLD_RACE_PREPARATION.alignmentGap : OPEN_WORLD_RACE_CHALLENGE_DISTANCE;
+    const gap = OPEN_WORLD_RACE_CHALLENGE_DISTANCE;
     const height = LANE_SPACING * settings.zoneHeightRatio;
     const x = getCarFrontX(tutorial.opponent.state) - this.player.body.displayWidth - gap;
     const y = (GAME_VIEW_HEIGHT - LANE_SPACING * ROAD_LANE_COUNT) / 2
-      + LANE_SPACING * (tutorial.lane + 0.5) - height / 2;
+      + LANE_SPACING * (this.getOpponentZoneLane(tutorial.opponent) + 0.5) - height / 2;
     const width = this.player.body.displayWidth + gap * 2;
     const color = this.isInChallengeZone() ? settings.readyColor : settings.zoneColor;
     graphics.fillStyle(color, settings.zoneAlpha).fillRect(x, y, width, height);
     graphics.lineStyle(settings.zoneLineWidth, color).strokeRect(x, y, width, height);
+  }
+
+  private getOpponentZoneLane(opponent: TrafficCar): number {
+    const lanes = opponent.state.occupiedLanes;
+    const rivalLane = lanes[lanes.length - 1];
+    return [rivalLane - 1, rivalLane + 1]
+      .filter(index => index >= 0 && index < ROAD_LANE_COUNT)
+      .sort((a, b) => Math.abs(a - this.laneChange.lane) - Math.abs(b - this.laneChange.lane))[0];
+  }
+
+  private drawAlignmentZone(opponent: TrafficCar): void {
+    const settings = OPEN_WORLD_RACE_ALIGNMENT_ZONE;
+    const graphics = this.challengeZone ??= this.add.graphics();
+    graphics.clear().setDepth(settings.depth);
+    const rival = opponent.state;
+    const lane = this.getOpponentZoneLane(opponent);
+    const gap = OPEN_WORLD_RACE_PREPARATION.alignmentGap;
+    const width = this.player.body.displayWidth + gap * 2;
+    const height = LANE_SPACING * settings.heightRatio;
+    const x = getCarFrontX(rival) - this.player.body.displayWidth - gap;
+    const y = (GAME_VIEW_HEIGHT - LANE_SPACING * ROAD_LANE_COUNT) / 2
+      + LANE_SPACING * (lane + 0.5) - height / 2;
+    const ready = isRaceAlignmentReady(this.getPlayerTrafficState(), rival);
+    graphics.lineStyle(settings.lineWidth, ready ? settings.readyColor : settings.waitingColor);
+    for (const [x1, y1, x2, y2] of [
+      [x, y, x + width, y], [x + width, y, x + width, y + height],
+      [x + width, y + height, x, y + height], [x, y + height, x, y],
+    ]) {
+      const length = Math.hypot(x2 - x1, y2 - y1);
+      for (let offset = 0; offset < length; offset += settings.dashLength + settings.dashGap) {
+        const start = offset / length;
+        const end = Math.min(offset + settings.dashLength, length) / length;
+        graphics.lineBetween(x1 + (x2 - x1) * start, y1 + (y2 - y1) * start,
+          x1 + (x2 - x1) * end, y1 + (y2 - y1) * end);
+      }
+    }
   }
 
   private getChallengeTutorialMessage(): string {
@@ -638,6 +685,33 @@ export class OpenWorldScene extends Phaser.Scene {
     this.challengeTutorial = null;
     this.challengeZone = undefined;
     this.isTutorialRace = false;
+    this.opponentReturn = null;
+  }
+
+  private updateOpponentReturn(seconds: number): void {
+    const opponent = this.race
+      ? this.race.phase === 'staging' ? this.race.opponent : null
+      : this.challengeTutorial?.opponent
+        ?? (this.player.areMarkerLightsEnabled ? this.challenge?.opponent ?? this.opponentReturn?.opponent : null);
+    if (!opponent || this.player.isEngineBroken || opponent.hasRefusedChallenge || !this.traffic.includes(opponent)) {
+      this.opponentReturn = null;
+      return;
+    }
+    if (this.opponentReturn?.opponent !== opponent || this.opponentReturn.body !== opponent.body) {
+      this.opponentReturn = { opponent, body: opponent.body, seconds: 0 };
+    }
+    const tracking = this.opponentReturn;
+    const left = this.cameras.main.scrollX;
+    if (opponent.body.x + opponent.body.displayWidth / 2 >= left) {
+      tracking.seconds = 0;
+      return;
+    }
+    tracking.seconds += seconds;
+    if (tracking.seconds < OPEN_WORLD_OPPONENT_RETURN.offscreenSeconds) return;
+    opponent.relocateAhead(left + GAME_VIEW_WIDTH,
+      [this.getPlayerTrafficState(), ...this.traffic.filter(car => car !== opponent).map(car => car.state)]);
+    tracking.seconds = 0;
+    this.rearEndContacts.delete(opponent.body);
   }
 
   private findChallengeOpponent(): TrafficCar | undefined {
@@ -701,7 +775,8 @@ export class OpenWorldScene extends Phaser.Scene {
       this.challenge = null;
       return;
     }
-    const opponent = pending?.opponent ?? tutorial?.opponent ?? this.findChallengeOpponent();
+    const opponent = pending?.opponent ?? tutorial?.opponent
+      ?? this.opponentReturn?.opponent ?? this.findChallengeOpponent();
     if (!opponent || (tutorial ? !this.isInChallengeZone() : !this.isChallengeNearby(opponent))) {
       this.challenge = null;
       return;
@@ -1226,7 +1301,7 @@ export class OpenWorldScene extends Phaser.Scene {
       : this.launchTutorial === 'firstGear'
         ? (this.player.currentGear === 'N'
           ? (this.launchShiftHintShown
-            ? 'Нажми A, чтобы включить первую передачу.'
+            ? 'Удерживай стрелку в зеленой зоне и нажми A, чтобы включить первую передачу.'
             : 'Держи обороты в зелёной зоне.')
           : 'Первая передача. Зажми ↑, чтобы тронуться.')
         : this.launchTutorial === 'secondGear' || this.launchTutorial === 'thirdGear'

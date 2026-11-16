@@ -25,7 +25,7 @@ import {
   OPEN_WORLD_BRAKE_MIN_EFFICIENCY,
   OPEN_WORLD_LANE_CHANGE_MIN_KMH, OPEN_WORLD_LANE_CHANGE_MIN_SECONDS, TRAFFIC_LANE_CHANGE_MIN_SECONDS,
   OPEN_WORLD_RACE_ACCEPT_CHANCE, OPEN_WORLD_RACE_ACCEPT_BLINKS, OPEN_WORLD_RACE_REFUSE_BLINKS,
-  OPEN_WORLD_RACE_PREPARATION, OPEN_WORLD_TUTORIAL_RACE,
+  OPEN_WORLD_RACE_PREPARATION, OPEN_WORLD_TUTORIAL_RACE, OPEN_WORLD_OPPONENT_RETURN,
 } from './balance/gameBalance';
 
 export interface TrafficPlayerState {
@@ -110,6 +110,24 @@ export class TrafficCar {
 
   get maximumRaceKmh(): number {
     return this.mode === 'race' ? this.tutorialRaceMaximumKmh ?? this.performance.maxKmh : this.performance.maxKmh;
+  }
+
+  // Сохраняем эту же машину, её скорость и характеристики; подбираем свободное место впереди.
+  relocateAhead(cameraRight: number, vehicles: readonly TrafficPlayerState[]): void {
+    let x = cameraRight + OPEN_WORLD_OPPONENT_RETURN.aheadDistance + this.body.displayWidth / 2;
+    const lanes = this.laneChange.occupiedLanes;
+    for (const vehicle of [...vehicles].sort((a, b) => a.x - b.x)) {
+      if (!vehicle.occupiedLanes.some(lane => lanes.includes(lane))) continue;
+      // Возвращаем соперника рядом с экраном. Тормозной путь быстрого игрока
+      // здесь не нужен: он отодвигал цель далеко за правый край при выравнивании.
+      const gap = (vehicle.length + this.body.displayWidth) / 2 + CIVILIAN_TRAFFIC.spawnClearance;
+      if (Math.abs(vehicle.x - x) <= gap) x = vehicle.x + gap;
+    }
+    this.body.x = x;
+    this.offscreenElapsed = 0;
+    this.resetPassPlanning();
+    this.car.updateMarkerLights(0);
+    this.cutIn?.updateMarker();
   }
 
   setTutorialRaceBalance(playerMaximumKmh: number): void {
