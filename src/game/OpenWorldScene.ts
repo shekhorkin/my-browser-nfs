@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { PlayerCar } from './PlayerCar';
 import { Dashboard } from './Dashboard';
 import { Brakes } from './Brakes';
-import { TrafficCar, type TrafficPlayerState } from './TrafficCar';
+import { TrafficCar, type TrafficPlayerState, type RacePreparationZone } from './TrafficCar';
 import { LaneChange } from './LaneChange';
 import { playerProgress, selectStarterCar, repairSelectedCar, repairCar, selectOwnedCar } from './playerProgress';
 import { PLAYER_CARS, STARTER_CAR_IDS, type PlayerCarId } from './balance/playerCarBalance';
@@ -332,13 +332,15 @@ export class OpenWorldScene extends Phaser.Scene {
     this.updateOpponentReturn(seconds);
     const trafficBefore = this.traffic.map(car => ({ car, body: car.body, state: car.state }));
     const trafficStates = trafficBefore.map(({ state }) => state);
+    const preparationZone = this.getRacePreparationZone();
     this.traffic.forEach((car, index) => {
       const previousBody = car.body;
       // Позиции берём в начале кадра; начатое перестроение сразу резервирует обе полосы.
       const others = this.traffic.flatMap((other, otherIndex) => otherIndex === index ? [] : [{
         ...trafficStates[otherIndex], occupiedLanes: other.state.occupiedLanes,
       }]);
-      car.update(seconds, this.cameras.main.scrollX, GAME_VIEW_WIDTH, trafficPlayer, others, !preparing);
+      car.update(seconds, this.cameras.main.scrollX, GAME_VIEW_WIDTH, trafficPlayer, others, !preparing,
+        car === this.race?.opponent ? undefined : preparationZone);
       // Повторный спаун сразу занимает новое место и для следующей машины в этом кадре.
       if (car.body !== previousBody) trafficStates[index] = car.state;
     });
@@ -1169,6 +1171,29 @@ export class OpenWorldScene extends Phaser.Scene {
     };
   }
 
+  private getRacePreparationZone(): RacePreparationZone | undefined {
+    if (!this.race?.isPreparing) return undefined;
+    const player = this.getPlayerTrafficState();
+    const opponent = this.race.opponent.state;
+    const occupied = [...player.occupiedLanes, ...opponent.occupiedLanes];
+    let firstLane = Math.min(...occupied);
+    let lastLane = Math.max(...occupied);
+    // Пока машины в одной полосе, сохраняем соседние варианты для выравнивания.
+    if (firstLane === lastLane) {
+      firstLane = Math.max(0, firstLane - 1);
+      lastLane = Math.min(ROAD_LANE_COUNT - 1, lastLane + 1);
+    }
+    return {
+      minX: Math.min(player.x - player.length / 2, opponent.x - opponent.length / 2)
+        - OPEN_WORLD_RACE_PREPARATION.trafficBehindClearance,
+      maxX: Math.max(player.x + player.length / 2, opponent.x + opponent.length / 2)
+        + OPEN_WORLD_RACE_PREPARATION.trafficAheadClearance,
+      minSpeedX: Math.min(player.speedX, opponent.speedX),
+      maxSpeedX: Math.max(player.speedX, opponent.speedX),
+      lanes: Array.from({ length: lastLane - firstLane + 1 }, (_, index) => firstLane + index),
+    };
+  }
+
   private updateTrafficSpawning(seconds: number): void {
     if (this.race && !this.race.allowSpawning) return;
     this.trafficSpawnRemaining = Math.max(0, this.trafficSpawnRemaining - seconds);
@@ -1186,8 +1211,11 @@ export class OpenWorldScene extends Phaser.Scene {
     const vehicles = [this.getPlayerTrafficState(), ...this.traffic.map(car => car.state)];
     const firstLane = Phaser.Math.Between(0, ROAD_LANE_COUNT - 1);
     const lanes = Array.from({ length: ROAD_LANE_COUNT }, (_, index) => (firstLane + index) % ROAD_LANE_COUNT);
-    const lane = lanes.find(lane => vehicles.every(vehicle => !vehicle.occupiedLanes.includes(lane)
-      || Math.abs(vehicle.x - x) > (vehicle.length + size.width) / 2 + CIVILIAN_TRAFFIC.spawnClearance));
+    const zone = this.getRacePreparationZone();
+    const lane = lanes.find(lane => !(zone && zone.lanes.includes(lane)
+      && x + size.width / 2 >= zone.minX && x - size.width / 2 <= zone.maxX)
+      && vehicles.every(vehicle => !vehicle.occupiedLanes.includes(lane)
+        || Math.abs(vehicle.x - x) > (vehicle.length + size.width) / 2 + CIVILIAN_TRAFFIC.spawnClearance));
     if (lane === undefined) return;
 
     const car = new TrafficCar(this, cameraLeft, GAME_VIEW_WIDTH, lane, { sprite, x });

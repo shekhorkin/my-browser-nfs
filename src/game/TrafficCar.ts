@@ -41,6 +41,14 @@ export interface TrafficPlayerState {
   brakeMultiplier?: number;
 }
 
+export interface RacePreparationZone {
+  minX: number;
+  maxX: number;
+  minSpeedX: number;
+  maxSpeedX: number;
+  lanes: readonly number[];
+}
+
 interface PassPlan {
   direction: -1 | 1;
   lanes: 1 | 2;
@@ -87,6 +95,7 @@ export class TrafficCar {
   private refusedChallenge = false;
   private performance!: CarPerformance;
   private preparation: { align: boolean } | null = null;
+  private preparationZone?: RacePreparationZone;
 
   constructor(
     private readonly scene: Phaser.Scene, cameraLeft: number, screenWidth: number,
@@ -182,6 +191,7 @@ export class TrafficCar {
   startRace(): void {
     if (!this.preparation || this.mode === 'race') return;
     this.mode = 'race';
+    this.brakes.forceMultiplier = 1;
     this.setPreparationSpeed(this.maximumRaceKmh);
     if (this.tutorialRaceMaximumKmh !== null) {
       this.car.setPerformance({ ...this.performance, maxKmh: this.tutorialRaceMaximumKmh,
@@ -253,8 +263,9 @@ export class TrafficCar {
 
   update(
     seconds: number, cameraLeft: number, screenWidth: number, player: TrafficPlayerState,
-    others: readonly TrafficPlayerState[] = [], allowRespawn = true
+    others: readonly TrafficPlayerState[] = [], allowRespawn = true, preparationZone?: RacePreparationZone
   ): void {
+    this.preparationZone = preparationZone;
     if (this.tutorialSpeed !== null) {
       let distance = this.tutorialSpeed * seconds;
       if (this.tutorialBrake) {
@@ -356,7 +367,7 @@ export class TrafficCar {
 
   private updateDriving(seconds: number, speedLimit?: number): void {
     const step = OPEN_WORLD_RACE_PREPARATION.speedControlStepSeconds;
-    if (this.preparation?.align && seconds > step) {
+    if (this.preparation && this.mode === 'traffic' && seconds > step) {
       for (let remaining = seconds; remaining > 0;) {
         const part = Math.min(step, remaining);
         this.updateDriving(part, speedLimit);
@@ -382,6 +393,9 @@ export class TrafficCar {
 
     const difference = Math.min(targetSpeed, speedLimit ?? targetSpeed) - this.car.currentSpeed;
     const brake = difference < -tolerance || speedLimit === 0 && this.car.currentSpeed > 0;
+    if (this.preparation && this.mode === 'traffic') {
+      this.brakes.forceMultiplier = brake && !limited ? OPEN_WORLD_RACE_PREPARATION.brakeForceMultiplier : 1;
+    }
     this.isBraking = brake;
     const gas = !brake && difference > tolerance;
     const shiftUp = gas && this.car.shouldShiftUp;
@@ -592,6 +606,7 @@ export class TrafficCar {
 
   private isTargetLaneFree(lane: number, leader: TrafficPlayerState, lanes: 1 | 2 = 1): boolean {
     if (lane < 0 || lane >= ROAD_LANE_COUNT || leader.occupiedLanes.includes(lane)) return false;
+    if (!this.isPreparationLaneClear(lane, lanes)) return false;
     return this.vehicles.every(vehicle => !vehicle.occupiedLanes.includes(lane) || this.isLaneSafe(lane, vehicle, lanes));
   }
 
@@ -661,6 +676,7 @@ export class TrafficCar {
   }
 
   private isLaneSafe(targetLane: number, player: TrafficPlayerState, lanes: 1 | 2 = 1): boolean {
+    if (!this.isPreparationLaneClear(targetLane, lanes)) return false;
     // Обе полосы манёвра считаем занятыми; у игрока тоже учитывается его перестроение.
     if (!player.occupiedLanes.some(lane => lane === targetLane || lane === this.laneChange.lane)) return true;
     const duration = this.laneChange.durationForSpeed(this.car.currentSpeed, lanes);
@@ -675,6 +691,28 @@ export class TrafficCar {
     const otherHalfLength = lanes === 2 ? Math.hypot(player.length, player.width) / 2 : player.length / 2;
     const safeGap = ownHalfLength + otherHalfLength + margin;
     return closestGap > safeGap;
+  }
+
+  private isPreparationLaneClear(targetLane: number, lanes: 1 | 2): boolean {
+    const zone = this.preparationZone;
+    if (!zone) return true;
+    const currentLane = this.laneChange.lane;
+    const direction = Math.sign(targetLane - currentLane);
+    const crossesZone = Array.from({ length: Math.abs(targetLane - currentLane) },
+      (_, step) => currentLane + direction * (step + 1)).some(lane => zone.lanes.includes(lane));
+    if (!crossesZone) return true;
+    const duration = this.laneChange.durationForSpeed(this.car.currentSpeed, lanes);
+    const halfLength = Math.hypot(this.body.displayWidth, this.body.displayHeight) / 2;
+    const ownFront = this.body.x + halfLength;
+    const ownRear = this.body.x - halfLength;
+    // Границы движутся вместе с участниками. Учитываем весь манёвр, включая двойной.
+    const staysBehind = ownFront < zone.minX
+      && ownFront + this.predictCarTravel(duration) < zone.minX + zone.minSpeedX * duration;
+    const brakingTravel = coast(this.car.currentSpeed, duration,
+      OPEN_WORLD_FRICTION + OPEN_WORLD_BRAKE_FORCE * this.brakes.forceMultiplier).distance * OPEN_WORLD_MOVEMENT_SCALE;
+    const staysAhead = ownRear > zone.maxX
+      && ownRear + brakingTravel > zone.maxX + zone.maxSpeedX * duration;
+    return staysBehind || staysAhead;
   }
 
   private updateCivilianSpeed(seconds: number): void {
