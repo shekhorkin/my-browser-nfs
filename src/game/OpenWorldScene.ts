@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { PlayerCar } from './PlayerCar';
+import { EngineSound } from './EngineSound';
 import { Dashboard } from './Dashboard';
 import { Brakes } from './Brakes';
 import { TrafficCar, type TrafficPlayerState, type RacePreparationZone } from './TrafficCar';
@@ -40,6 +41,7 @@ const TRAFFIC_HITBOX_COLOR = 0xf97316;
 
 export class OpenWorldScene extends Phaser.Scene {
   private player!: PlayerCar;
+  private engineSound?: EngineSound;
   private playerBrakes!: Brakes;
   private preparationGas = false;
   private preparationBrake = false;
@@ -109,6 +111,7 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   preload(): void {
+    EngineSound.preload(this);
     preloadCars(this);
     if (!this.textures.exists('road')) this.load.image('road', roadUrl);
     Dashboard.preload(this);
@@ -152,6 +155,9 @@ export class OpenWorldScene extends Phaser.Scene {
     this.player = new PlayerCar(
       this, width / 2, height / 2, this.playerBrakes, OPEN_WORLD_MOVEMENT_SCALE
     );
+    this.engineSound = new EngineSound(this, this.player);
+    this.events.on(Phaser.Scenes.Events.POST_UPDATE, this.updateEngineSound, this);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.destroyEngineSound, this);
     if (playerProgress.freeDriveHintPending && !this.player.isEngineBroken) {
       this.freeDriveHintRemaining = OPEN_WORLD_FREE_DRIVE_HINT_SECONDS;
       playerProgress.freeDriveHintPending = false;
@@ -220,6 +226,17 @@ export class OpenWorldScene extends Phaser.Scene {
     this.hitboxDebug = DEBUG_HITBOXES ? this.add.graphics().setDepth(HUD_DEPTH - 1) : undefined;
     this.updateView();
     this.openRepairDialog();
+  }
+
+  private updateEngineSound(_time: number, delta: number): void {
+    const gas = this.isAutomaticRacePreparation ? this.preparationGas : this.cursors.up.isDown;
+    this.engineSound?.update(delta / 1000, gas, this.isPaused || this.wagerOverlay !== null);
+  }
+
+  private destroyEngineSound(): void {
+    this.events.off(Phaser.Scenes.Events.POST_UPDATE, this.updateEngineSound, this);
+    this.engineSound?.destroy();
+    this.engineSound = undefined;
   }
 
   update(_time: number, delta: number): void {

@@ -29,6 +29,19 @@ export const COLLISION_DAMAGE = {
   brokenDecelerationKmhPerSecond: 15,
 } as const;
 export const CAR_REPAIR_PRICE_RUBLES = 1000;
+// Двигатель игрока: скорость проигрывания петли, громкость 0..1, отклик в секунду.
+export const ENGINE_SOUND = {
+  idleRate: 0.65,
+  maxRate: 2.3,
+  idleVolume: 0.12,
+  rpmVolume: 0.23,
+  gasVolume: 0.14,
+  shiftRateMultiplier: 0.82,
+  shiftVolumeMultiplier: 0.55,
+  response: 10,
+  breakdownResponse: 2.5,
+  parameterTolerance: 0.001,
+} as const;
 // Дым из щелей капота: время в секундах, размеры и скорости — в игровых пикселях.
 export const HOOD_SMOKE = {
   maxParticles: 24,
