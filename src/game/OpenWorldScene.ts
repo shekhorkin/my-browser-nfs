@@ -231,6 +231,7 @@ export class OpenWorldScene extends Phaser.Scene {
     const shiftDown = Phaser.Input.Keyboard.JustDown(this.shiftDownKey);
     const markerLightsPressed = Phaser.Input.Keyboard.JustDown(this.markerLightsKey);
     const garagePressed = Phaser.Input.Keyboard.JustDown(this.garageKey);
+    const gasPressed = this.cursors ? Phaser.Input.Keyboard.JustDown(this.cursors.up) : false;
     // Забираем нажатия и в окне ставки, чтобы они не выполнились после закрытия.
     if (this.wagerOverlay) {
       if (menuPressed) {
@@ -268,26 +269,30 @@ export class OpenWorldScene extends Phaser.Scene {
     let remaining = delta / 1000;
     let nextShiftUp = shiftUp;
     let nextShiftDown = shiftDown;
+    let nextGasPressed = gasPressed;
     do {
       // Старт и финиш могут попасть внутрь кадра: движение до и после них считаем отдельно.
       const seconds = Math.min(remaining, this.race?.secondsToBoundary ?? remaining);
-      this.updateWorld(seconds, nextShiftUp, nextShiftDown);
+      this.updateWorld(seconds, nextShiftUp, nextShiftDown, nextGasPressed);
       remaining -= seconds;
       nextShiftUp = nextShiftDown = false;
+      nextGasPressed = false;
     } while (remaining > 0 && !this.wagerOverlay);
     this.updateView();
     this.openRepairDialog();
   }
 
-  private updateWorld(seconds: number, shiftUp: boolean, shiftDown: boolean): void {
+  private updateWorld(seconds: number, shiftUp: boolean, shiftDown: boolean, gasPressed = false): void {
     const step = OPEN_WORLD_RACE_PREPARATION.speedControlStepSeconds;
     if (this.race?.isPreparing && seconds > step) {
       let nextShiftUp = shiftUp;
       let nextShiftDown = shiftDown;
+      let nextGasPressed = gasPressed;
       for (let remaining = seconds; remaining > 0 && !this.wagerOverlay;) {
         const part = Math.min(step, remaining, this.race?.secondsToBoundary ?? Infinity);
-        this.updateWorld(part, nextShiftUp, nextShiftDown);
+        this.updateWorld(part, nextShiftUp, nextShiftDown, nextGasPressed);
         nextShiftUp = nextShiftDown = false;
+        nextGasPressed = false;
         remaining = Math.max(0, remaining - part);
       }
       return;
@@ -313,8 +318,9 @@ export class OpenWorldScene extends Phaser.Scene {
     const allowSpawning = !this.laneTutorial && !this.challengeTutorial && (this.race?.allowSpawning ?? true);
     const gas = this.cursors.up.isDown;
     const brake = this.cursors.down.isDown;
-    const laneUp = this.race?.phase !== 'staging' && this.cursors.left.isDown;
-    const laneDown = this.race?.phase !== 'staging' && this.cursors.right.isDown;
+    const holdLanes = this.race?.phase === 'staging' || this.race?.phase === 'waiting';
+    const laneUp = !holdLanes && this.cursors.left.isDown;
+    const laneDown = !holdLanes && this.cursors.right.isDown;
     const previousGear = this.player.currentGear;
     const shiftKmh = Math.abs(this.player.currentSpeed) / PIXELS_PER_METER * KMH_PER_MPS;
     const laneDirection = laneUp === laneDown ? null : laneUp ? -1 : 1;
@@ -380,7 +386,7 @@ export class OpenWorldScene extends Phaser.Scene {
       return false;
     });
     if (this.player.isEngineBroken) this.race?.forfeit();
-    this.race?.update(this.getPlayerTrafficState(), this.traffic, this.cameras.main.scrollX, GAME_VIEW_WIDTH, seconds);
+    this.race?.update(this.getPlayerTrafficState(), this.traffic, this.cameras.main.scrollX, GAME_VIEW_WIDTH, seconds, gasPressed);
     if (this.isTutorialRace && this.race?.phase === 'finished' && this.race.result === 'win'
       && !playerProgress.tutorialRewardClaimed) {
       playerProgress.money += OPEN_WORLD_TUTORIAL_RACE.rewardRubles;
@@ -416,12 +422,13 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private get isAutomaticRacePreparation(): boolean {
-    return (this.race?.phase === 'clearing' || this.race?.phase === 'staging') && !this.player.isEngineBroken;
+    return (this.race?.phase === 'clearing' || this.race?.phase === 'staging' || this.race?.phase === 'waiting') && !this.player.isEngineBroken;
   }
 
   private updatePlayerPreparation(seconds: number): void {
     const settings = OPEN_WORLD_RACE_PREPARATION;
-    const alignmentKmh = this.race?.phase === 'staging'
+    const aligning = this.race?.phase === 'staging' || this.race?.phase === 'waiting';
+    const alignmentKmh = aligning && this.race
       ? Phaser.Math.Clamp((getCarFrontX(this.race.opponent.state) - getCarFrontX(this.getPlayerTrafficState()))
         / settings.alignmentResponseSeconds / OPEN_WORLD_MOVEMENT_SCALE / PIXELS_PER_METER * KMH_PER_MPS,
         -settings.alignmentMaxAdjustmentKmh, settings.alignmentMaxAdjustmentKmh) : 0;
@@ -447,7 +454,7 @@ export class OpenWorldScene extends Phaser.Scene {
       const approachSpeed = leaderSpeed + distance / TRAFFIC_FOLLOW_ADJUST_SECONDS;
       targetSpeed = Math.min(targetSpeed, Math.max(0, Math.min(safeSpeed, approachSpeed)) / OPEN_WORLD_MOVEMENT_SCALE);
     }
-    const toleranceKmh = this.race?.phase === 'staging' ? settings.alignmentControlToleranceKmh : TRAFFIC_SPEED_TOLERANCE_KMH;
+    const toleranceKmh = aligning ? settings.alignmentControlToleranceKmh : TRAFFIC_SPEED_TOLERANCE_KMH;
     const tolerance = toleranceKmh / KMH_PER_MPS * PIXELS_PER_METER;
     const difference = targetSpeed - this.player.currentSpeed;
     this.preparationBrake = this.player.currentSpeed < 0 || difference < -tolerance
@@ -590,7 +597,7 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private drawChallengeZone(): void {
-    const aligning = this.race && (this.race.phase === 'staging' || this.race.phase === 'countdown') ? this.race.opponent
+    const aligning = this.race && (this.race.phase === 'staging' || this.race.phase === 'waiting' || this.race.phase === 'countdown') ? this.race.opponent
       : !this.race && this.challengeTutorial?.phase === 'align' ? this.challengeTutorial.opponent : null;
     if (aligning) {
       this.drawAlignmentZone(aligning);
