@@ -19,6 +19,9 @@ import {
   OPEN_WORLD_FREE_DRIVE_HINT_SECONDS, OPEN_WORLD_OPPONENT_RETURN,
   OPEN_WORLD_RACE_PREPARATION, OPEN_WORLD_TUTORIAL_RACE, OPEN_WORLD_RACE_ALIGNMENT_ZONE,
   OPEN_WORLD_CRASH_TUTORIAL, CAR_REPAIR_PRICE_RUBLES,
+  OPEN_WORLD_FRICTION, OPEN_WORLD_BRAKE_FORCE, OPEN_WORLD_BRAKE_BUILDUP_SECONDS,
+  OPEN_WORLD_BRAKE_MIN_EFFICIENCY, TRAFFIC_FOLLOW_MIN_GAP, TRAFFIC_FOLLOW_ADJUST_SECONDS,
+  TRAFFIC_SPEED_TOLERANCE_KMH,
   TRAFFIC_SPAWN_AHEAD_DISTANCE, CIVILIAN_TRAFFIC, RARE_TRAFFIC_TRUCK,
   OPEN_WORLD_CAMERA_STOP_OFFSET_RATIO, OPEN_WORLD_CAMERA_CENTER_KMH, OPEN_WORLD_CAMERA_RESPONSE,
   OPEN_WORLD_CAMERA_DRIFT_START_KMH, OPEN_WORLD_CAMERA_DRIFT_FULL_KMH,
@@ -37,6 +40,9 @@ const TRAFFIC_HITBOX_COLOR = 0xf97316;
 
 export class OpenWorldScene extends Phaser.Scene {
   private player!: PlayerCar;
+  private playerBrakes!: Brakes;
+  private preparationGas = false;
+  private preparationBrake = false;
   private traffic: TrafficCar[] = [];
   private trafficSpawnRemaining = 0;
   // Считаем новые машины, а не попытки спауна или возвращение уже существующих машин в кадр.
@@ -142,8 +148,10 @@ export class OpenWorldScene extends Phaser.Scene {
     this.cameras.main.setScroll(0, 0);
 
     this.createRoad();
+    this.playerBrakes = new Brakes();
+    this.preparationGas = this.preparationBrake = false;
     this.player = new PlayerCar(
-      this, width / 2, height / 2, new Brakes(), OPEN_WORLD_MOVEMENT_SCALE
+      this, width / 2, height / 2, this.playerBrakes, OPEN_WORLD_MOVEMENT_SCALE
     );
     if (playerProgress.freeDriveHintPending && !this.player.isEngineBroken) {
       this.freeDriveHintRemaining = OPEN_WORLD_FREE_DRIVE_HINT_SECONDS;
@@ -272,6 +280,18 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private updateWorld(seconds: number, shiftUp: boolean, shiftDown: boolean): void {
+    const step = OPEN_WORLD_RACE_PREPARATION.speedControlStepSeconds;
+    if (this.race?.isPreparing && seconds > step) {
+      let nextShiftUp = shiftUp;
+      let nextShiftDown = shiftDown;
+      for (let remaining = seconds; remaining > 0 && !this.wagerOverlay;) {
+        const part = Math.min(step, remaining, this.race?.secondsToBoundary ?? Infinity);
+        this.updateWorld(part, nextShiftUp, nextShiftDown);
+        nextShiftUp = nextShiftDown = false;
+        remaining = Math.max(0, remaining - part);
+      }
+      return;
+    }
     if (this.launchTutorial !== 'done') {
       const launchFinished = this.updateLaunchTutorial(seconds, shiftUp);
       this.launchShiftHintShown ||= this.player.currentGear === 'N' && this.player.isGoodLaunchRpm;
@@ -293,8 +313,8 @@ export class OpenWorldScene extends Phaser.Scene {
     const allowSpawning = !this.laneTutorial && !this.challengeTutorial && (this.race?.allowSpawning ?? true);
     const gas = this.cursors.up.isDown;
     const brake = this.cursors.down.isDown;
-    const laneUp = this.cursors.left.isDown;
-    const laneDown = this.cursors.right.isDown;
+    const laneUp = this.race?.phase !== 'staging' && this.cursors.left.isDown;
+    const laneDown = this.race?.phase !== 'staging' && this.cursors.right.isDown;
     const previousGear = this.player.currentGear;
     const shiftKmh = Math.abs(this.player.currentSpeed) / PIXELS_PER_METER * KMH_PER_MPS;
     const laneDirection = laneUp === laneDown ? null : laneUp ? -1 : 1;
@@ -316,7 +336,12 @@ export class OpenWorldScene extends Phaser.Scene {
     }
     // Состояние в начале кадра: трафик начинает свой расчёт с того же момента времени.
     const trafficPlayer = this.getPlayerTrafficState();
-    this.laneChange.update(seconds, gas, brake, shiftUp, shiftDown);
+    if (this.isAutomaticRacePreparation) this.updatePlayerPreparation(seconds);
+    else {
+      this.preparationGas = this.preparationBrake = false;
+      this.playerBrakes.forceMultiplier = 1;
+      this.laneChange.update(seconds, gas, brake, shiftUp, shiftDown);
+    }
     if (this.player.currentGear !== previousGear) this.startCameraShift(shiftKmh);
     this.updateCamera(seconds);
     const preparing = this.race?.isPreparing ?? false;
@@ -388,6 +413,59 @@ export class OpenWorldScene extends Phaser.Scene {
     this.updateLaneTutorial();
     if (allowSpawning) this.updateTrafficSpawning(seconds);
     if (!wasLaneTutorial) this.updateChallenge(seconds);
+  }
+
+  private get isAutomaticRacePreparation(): boolean {
+    return (this.race?.phase === 'clearing' || this.race?.phase === 'staging') && !this.player.isEngineBroken;
+  }
+
+  private updatePlayerPreparation(seconds: number): void {
+    const settings = OPEN_WORLD_RACE_PREPARATION;
+    const alignmentKmh = this.race?.phase === 'staging'
+      ? Phaser.Math.Clamp((getCarFrontX(this.race.opponent.state) - getCarFrontX(this.getPlayerTrafficState()))
+        / settings.alignmentResponseSeconds / OPEN_WORLD_MOVEMENT_SCALE / PIXELS_PER_METER * KMH_PER_MPS,
+        -settings.alignmentMaxAdjustmentKmh, settings.alignmentMaxAdjustmentKmh) : 0;
+    const cruiseSpeed = Math.min((settings.startKmh + alignmentKmh) / KMH_PER_MPS * PIXELS_PER_METER,
+      this.player.maximumForwardSpeed);
+    let targetSpeed = cruiseSpeed;
+    const own = this.getPlayerTrafficState();
+    // Планируем торможение с запасом на нарастание давления и нагрев тормозов.
+    const deceleration = (OPEN_WORLD_FRICTION + OPEN_WORLD_BRAKE_FORCE
+      * Math.min(this.playerBrakes.efficiency, OPEN_WORLD_BRAKE_MIN_EFFICIENCY)) * OPEN_WORLD_MOVEMENT_SCALE;
+    const delay = OPEN_WORLD_BRAKE_BUILDUP_SECONDS;
+    for (const car of this.traffic) {
+      const other = car.state;
+      if (other.x <= own.x || !other.occupiedLanes.some(lane => own.occupiedLanes.includes(lane))) continue;
+      const gap = other.x - own.x - (other.length + own.length) / 2;
+      const distance = Math.max(0, gap - TRAFFIC_FOLLOW_MIN_GAP);
+      const leaderSpeed = Math.max(0, other.speedX);
+      const leaderStop = leaderSpeed ** 2 / (2 * (OPEN_WORLD_FRICTION
+        + OPEN_WORLD_BRAKE_FORCE * (other.brakeMultiplier ?? 1)) * OPEN_WORLD_MOVEMENT_SCALE);
+      const available = distance + (other.braking ? leaderStop : 0);
+      const closingLimit = Math.sqrt((deceleration * delay) ** 2 + 2 * deceleration * available) - deceleration * delay;
+      const safeSpeed = other.braking ? closingLimit : leaderSpeed + closingLimit;
+      const approachSpeed = leaderSpeed + distance / TRAFFIC_FOLLOW_ADJUST_SECONDS;
+      targetSpeed = Math.min(targetSpeed, Math.max(0, Math.min(safeSpeed, approachSpeed)) / OPEN_WORLD_MOVEMENT_SCALE);
+    }
+    const toleranceKmh = this.race?.phase === 'staging' ? settings.alignmentControlToleranceKmh : TRAFFIC_SPEED_TOLERANCE_KMH;
+    const tolerance = toleranceKmh / KMH_PER_MPS * PIXELS_PER_METER;
+    const difference = targetSpeed - this.player.currentSpeed;
+    this.preparationBrake = this.player.currentSpeed < 0 || difference < -tolerance
+      || targetSpeed === 0 && this.player.currentSpeed > 0;
+    this.preparationGas = !this.preparationBrake && difference > tolerance && this.player.currentGear !== 'R';
+    this.playerBrakes.forceMultiplier = this.preparationBrake && targetSpeed >= cruiseSpeed
+      ? settings.brakeForceMultiplier : 1;
+    const shiftUp = this.player.currentGear === 'N'
+      || this.player.currentGear === 'R' && this.player.currentSpeed === 0
+      || this.preparationGas && this.player.shouldShiftUp;
+    const previousSpeed = this.player.currentSpeed;
+    this.laneChange.update(seconds, this.preparationGas, this.preparationBrake, shiftUp, this.player.shouldShiftDown);
+    if (previousSpeed <= targetSpeed && this.player.currentSpeed > targetSpeed) {
+      // Ограничиваем только новый разгон: накопленная избыточная скорость по-прежнему гасится тормозами.
+      const excess = this.player.currentSpeed - targetSpeed;
+      this.player.limitForwardSpeed(targetSpeed);
+      this.player.body.x -= excess * seconds * OPEN_WORLD_MOVEMENT_SCALE;
+    }
   }
 
   private updateLaunchTutorial(seconds: number, shiftUp: boolean): boolean {
@@ -512,7 +590,7 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private drawChallengeZone(): void {
-    const aligning = this.race?.phase === 'staging' ? this.race.opponent
+    const aligning = this.race && (this.race.phase === 'staging' || this.race.phase === 'countdown') ? this.race.opponent
       : !this.race && this.challengeTutorial?.phase === 'align' ? this.challengeTutorial.opponent : null;
     if (aligning) {
       this.drawAlignmentZone(aligning);
@@ -1160,14 +1238,15 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private getPlayerTrafficState(): TrafficPlayerState {
-    const gas = this.cursors.up.isDown;
-    const brake = this.cursors.down.isDown;
+    const gas = this.isAutomaticRacePreparation ? this.preparationGas : this.cursors.up.isDown;
+    const brake = this.isAutomaticRacePreparation ? this.preparationBrake : this.cursors.down.isDown;
     return {
       x: this.player.body.x, y: this.player.body.y,
       speedX: this.player.currentSpeed * OPEN_WORLD_MOVEMENT_SCALE,
       length: this.player.body.displayWidth, width: this.player.body.displayHeight,
       angle: this.player.body.angle, occupiedLanes: this.laneChange.occupiedLanes,
       braking: brake && !gas, coasting: !gas && !brake,
+      brakeMultiplier: this.isAutomaticRacePreparation ? this.playerBrakes.forceMultiplier : 1,
     };
   }
 

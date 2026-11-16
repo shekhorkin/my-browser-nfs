@@ -375,7 +375,9 @@ export class TrafficCar {
       }
       return;
     }
-    const tolerance = TRAFFIC_SPEED_TOLERANCE_KMH / KMH_PER_MPS * PIXELS_PER_METER;
+    const toleranceKmh = this.preparation?.align && this.mode === 'traffic'
+      ? OPEN_WORLD_RACE_PREPARATION.alignmentControlToleranceKmh : TRAFFIC_SPEED_TOLERANCE_KMH;
+    const tolerance = toleranceKmh / KMH_PER_MPS * PIXELS_PER_METER;
     const speedMultiplier = this.drivingSpeedMultiplier;
     const targetSpeed = this.targetSpeed * speedMultiplier;
     const limited = speedLimit !== undefined && speedLimit < targetSpeed;

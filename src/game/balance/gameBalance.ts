@@ -153,6 +153,15 @@ export const OPEN_WORLD_RACE_PREPARATION = {
   trafficAheadClearance: 600,
   trafficBehindClearance: 250,
   alignmentGap: 20, // Между передними бамперами вдоль дороги.
+  // Точное выравнивание перед передачей управления и началом отсчёта.
+  frontAlignmentTolerance: 0.75,
+  relativeSpeedToleranceKmh: 0.5,
+  alignmentResponseSeconds: 0.8,
+  alignmentMaxAdjustmentKmh: 12,
+  alignmentControlToleranceKmh: 0.1,
+  // Небольшой продольный люфт соперника при отсчёте: пиксели и секунды.
+  countdownSwayPixels: 4,
+  countdownSwaySeconds: 2.4,
   passedGap: 20,
   // Быстрая помеха больше не задерживает подготовку, уехав за кадр и далеко от обоих.
   clearAheadDistance: 1000,

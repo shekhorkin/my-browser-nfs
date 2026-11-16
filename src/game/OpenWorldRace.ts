@@ -30,6 +30,7 @@ export class OpenWorldRace {
     private obstacles: { car: TrafficCar; body: TrafficCar['body'] }[]
   ) {
     opponent.beginPreparation();
+    opponent.setPreparationSpeed(SETTINGS.startKmh);
   }
 
   get allowSpawning(): boolean {
@@ -52,9 +53,9 @@ export class OpenWorldRace {
   }
 
   get message(): string {
-    if (this.phase === 'clearing') return 'Обгоните машины впереди вместе с соперником';
-    if (this.phase === 'staging') return `Наберите ${SETTINGS.startKmh} км/ч и выровняйтесь с соперником`;
-    if (this.phase === 'countdown') return `${Math.ceil(this.countdownRemaining)}`;
+    if (this.phase === 'clearing') return 'Скорость регулируется автоматически. Объедьте машины впереди';
+    if (this.phase === 'staging') return 'Машины автоматически выравниваются передними бамперами';
+    if (this.phase === 'countdown') return `${Math.ceil(this.countdownRemaining)}\nДержитесь рядом: ↑ — газ, ↓ — тормоз`;
     if (this.phase === 'racing') {
       const start = this.raceRemaining > RULES.durationSeconds - RULES.startMessageSeconds ? 'Старт!\n' : '';
       return `${start}Осталось: ${Math.ceil(this.raceRemaining)} с`;
@@ -86,6 +87,12 @@ export class OpenWorldRace {
       if (this.countdownRemaining === 0) {
         this.phase = 'racing';
         this.opponent.startRace();
+      } else {
+        const elapsed = RULES.countdownSeconds - this.countdownRemaining;
+        const swaySpeedKmh = SETTINGS.countdownSwayPixels * Math.PI / SETTINGS.countdownSwaySeconds
+          / OPEN_WORLD_MOVEMENT_SCALE / PIXELS_PER_METER * KMH_PER_MPS;
+        this.opponent.setPreparationSpeed(SETTINGS.startKmh
+          + Math.sin(elapsed * Math.PI * 2 / SETTINGS.countdownSwaySeconds) * swaySpeedKmh, true);
       }
       return;
     }
@@ -104,9 +111,12 @@ export class OpenWorldRace {
       this.phase = 'staging';
     }
 
-    // Скорость соперника постоянна: игрок сам догоняет его и выравнивается рядом.
+    // Соперник выбирает соседнюю полосу, игрок подстраивает скорость по переднему бамперу.
     this.opponent.setPreparationSpeed(SETTINGS.startKmh, true);
-    if (this.phase === 'staging' && isRaceAlignmentReady(player, rival)) this.phase = 'countdown';
+    const relativeKmh = Math.abs(player.speedX - rival.speedX) / OPEN_WORLD_MOVEMENT_SCALE / PIXELS_PER_METER * KMH_PER_MPS;
+    if (this.phase === 'staging' && isRaceAlignmentReady(player, rival)
+      && Math.abs(frontGap) <= SETTINGS.frontAlignmentTolerance
+      && relativeKmh <= SETTINGS.relativeSpeedToleranceKmh) this.phase = 'countdown';
   }
 
   private finish(result: NonNullable<OpenWorldRace['result']>): void {
