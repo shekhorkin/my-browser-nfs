@@ -29,9 +29,9 @@ body {
 }
 
 #game {
-  width: min(100%, 1440px);
-  height: min(100%, 960px);
-  min-height: 320px;
+  width: min(100%, 1920px);
+  height: min(100%, 1080px);
+  min-height: 0;
   border-radius: 12px;
   overflow: hidden;
   box-shadow: 0 12px 48px rgb(0 0 0 / 35%);

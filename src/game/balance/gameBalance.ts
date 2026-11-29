@@ -1,6 +1,6 @@
-// Игровые координаты остаются прежними; масштаб повышает только разрешение кадра и текста.
-export const GAME_VIEW_WIDTH = 960;
-export const GAME_VIEW_HEIGHT = 640;
+// Поле 16:9; масштаб повышает только разрешение кадра и текста.
+export const GAME_VIEW_WIDTH = 1280;
+export const GAME_VIEW_HEIGHT = 720;
 export const GAME_RENDER_SCALE = 1.5;
 
 export const LANE_SPACING = 80;
@@ -75,9 +75,9 @@ export const CAR_EXHAUST = {
   coreColor: 0xc8f4ff,
   glowAlpha: 0.2,
 } as const;
-// Полоса асфальта на исходной картинке дороги.
-export const ROAD_ASPHALT_TOP = 364;
-export const ROAD_ASPHALT_BOTTOM = 676;
+// Полоса асфальта на ночном фоне 1672×941; в игре остаются три полосы по 80 пикселей.
+export const ROAD_ASPHALT_TOP = 312;
+export const ROAD_ASPHALT_BOTTOM = 628;
 export const ROAD_LANE_COUNT = 3;
 // Скорость перемещения по миру относительно показаний приборов и расчёта двигателя.
 export const OPEN_WORLD_MOVEMENT_SCALE = 3.5;

@@ -27,7 +27,7 @@ import {
   OPEN_WORLD_CAMERA_SHIFT_MIN_GEAR,
   HUD_DEPTH, PAUSE_OVERLAY_DEPTH, PIXELS_PER_METER, KMH_PER_MPS,
 } from './balance/gameBalance';
-import roadUrl from '../assets/racing-track-road.png';
+import roadUrl from '../assets/racing-road-night-city-preview.png';
 
 // Временная визуализация границ, используемых проверкой столкновений.
 const DEBUG_HITBOXES = false;
@@ -1342,7 +1342,6 @@ export class OpenWorldScene extends Phaser.Scene {
       const tileIndex = firstTile + index;
       bands.forEach(tile => {
         tile.x = tileIndex * this.tileWidth;
-        tile.setFlipX(Math.abs(tileIndex) % 2 === 1);
       });
     });
     this.dashboard.update();
