@@ -51,9 +51,9 @@ export type CarSprite = keyof typeof CAR_IMAGES;
 const CAR_ALPHA_THRESHOLD = 16;
 const CAR_BODY_FRAME = 'body';
 
-export function preloadCars(scene: Phaser.Scene): void {
-  for (const [key, url] of Object.entries(CAR_IMAGES)) {
-    if (!scene.textures.exists(key)) scene.load.image(key, url);
+export function preloadCars(scene: Phaser.Scene, cars: readonly CarSprite[] = Object.keys(CAR_IMAGES) as CarSprite[]): void {
+  for (const key of cars) {
+    if (!scene.textures.exists(key)) scene.load.image(key, CAR_IMAGES[key]);
   }
 }
 

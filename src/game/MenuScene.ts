@@ -1,53 +1,239 @@
 import Phaser from 'phaser';
-import { GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE } from './balance/gameBalance';
+import garageUrl from '../assets/garage-background.png';
+import { preloadCars, createCarSprite, getCarSize } from './carSprites';
+import { PLAYER_CARS, STARTER_CAR_IDS, type PlayerCarId } from './balance/playerCarBalance';
+import { playerProgress, selectOwnedCar, selectStarterCar, repairCar } from './playerProgress';
+import {
+  GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE, CAR_REPAIR_PRICE_RUBLES, COLLISION_DAMAGE,
+} from './balance/gameBalance';
 
-const CARD_HEIGHT = 230;
-const PLAY_BUTTON_WIDTH = 480;
-const PAGE_MARGIN = 48;
-const CARD_COLOR = 0x1e293b;
-const CARD_HOVER_COLOR = 0x334155;
-const CARD_ACCENT_COLOR = 0xf97316;
+const CAR_IDS = Object.keys(PLAYER_CARS) as PlayerCarId[];
+// Центр размеченного места на согласованном фоне в координатах поля 1280×720.
+const CAR_BAY = { x: 627, y: 372, width: 520, height: 218 };
+const CAR_LIST = { x: 48, y: 174, width: 218, height: 462, cardHeight: 135, gap: 16 };
+const COLOR = { panel: 0x08121c, border: 0x283e4e, button: 0x152534, accent: 0xff9959, yellow: 0xffd275 };
+const TEXT = { white: '#eef4fb', muted: '#96a9bb', teal: '#59dbcb', yellow: '#ffd275' };
 
 export class MenuScene extends Phaser.Scene {
+  private viewedCar: PlayerCarId = 'starter-nissan';
+  private repairDialog: HTMLDialogElement | null = null;
+  private carScroll = 0;
+  private carList?: Phaser.GameObjects.Container;
+  private listCamera?: Phaser.Cameras.Scene2D.Camera;
+  private scrollThumb?: Phaser.GameObjects.Graphics;
+  private scrollThumbHeight = 0;
   constructor() {
     super('MenuScene');
   }
 
-  create(): void {
-    const width = GAME_VIEW_WIDTH;
-    const height = GAME_VIEW_HEIGHT;
-    this.cameras.main.setOrigin(0, 0).setZoom(GAME_RENDER_SCALE);
-    this.add.text(width / 2, 80, 'ОТКРЫТЫЙ МИР', {
-      resolution: GAME_RENDER_SCALE,
-      fontFamily: 'system-ui, sans-serif', fontSize: '44px', color: '#ffffff',
-    }).setOrigin(0.5, 0);
-    this.add.text(width / 2, 144, 'Гонки, гараж и восстановление машин', {
-      resolution: GAME_RENDER_SCALE,
-      fontFamily: 'system-ui, sans-serif', fontSize: '24px', color: '#cbd5e1',
-    }).setOrigin(0.5, 0);
-
-    this.createPlayButton(width / 2, height / 2 + 12,
-      Math.min(PLAY_BUTTON_WIDTH, width - PAGE_MARGIN * 2));
+  preload(): void {
+    if (!this.textures.exists('garage')) this.load.image('garage', garageUrl);
+    preloadCars(this, CAR_IDS);
   }
 
-  private createPlayButton(x: number, y: number, width: number): void {
-    const button = this.add.rectangle(x, y, width, CARD_HEIGHT, CARD_COLOR)
-      .setStrokeStyle(2, CARD_ACCENT_COLOR).setInteractive({ useHandCursor: true });
-    this.add.text(x, y - 72, 'Играть', {
-      resolution: GAME_RENDER_SCALE,
-      fontFamily: 'system-ui, sans-serif', fontSize: '28px', color: '#ffffff',
-    }).setOrigin(0.5, 0);
-    this.add.text(x, y - 14, 'Свободная езда, гонки с водителями,\nзаработок и гараж.', {
-      resolution: GAME_RENDER_SCALE,
-      fontFamily: 'system-ui, sans-serif', fontSize: '18px', color: '#cbd5e1',
-      align: 'center', wordWrap: { width: width - 40 },
-    }).setOrigin(0.5, 0);
-    this.add.text(x, y + 70, 'Начать поездку →', {
-      resolution: GAME_RENDER_SCALE,
-      fontFamily: 'system-ui, sans-serif', fontSize: '20px', color: '#ffffff',
-    }).setOrigin(0.5, 0);
-    button.on('pointerover', () => button.setFillStyle(CARD_HOVER_COLOR));
-    button.on('pointerout', () => button.setFillStyle(CARD_COLOR));
-    button.on('pointerdown', () => this.scene.start('OpenWorldScene'));
+  create(): void {
+    this.cameras.main.setOrigin(0, 0).setZoom(GAME_RENDER_SCALE);
+    this.viewedCar = playerProgress.selectedCar;
+    this.repairDialog = null;
+    this.carScroll = 0;
+    this.input.on('wheel', this.scrollCars, this);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.closeRepairDialog();
+      this.input.off('wheel', this.scrollCars, this);
+      this.listCamera = undefined;
+    });
+    this.drawGarage();
+  }
+
+  private text(x: number, y: number, value: string, size = 16, color: string = TEXT.white): Phaser.GameObjects.Text {
+    return this.add.text(x, y, value, {
+      fontFamily: 'system-ui, sans-serif', fontSize: `${size}px`, color, resolution: GAME_RENDER_SCALE,
+    });
+  }
+
+  private panel(x: number, y: number, width: number, height: number): void {
+    this.roundedBox(x, y, width, height, COLOR.panel, COLOR.border).setAlpha(0.94);
+  }
+
+  private roundedBox(x: number, y: number, width: number, height: number, fill: number, border: number): Phaser.GameObjects.Graphics {
+    const radius = Math.min(14, width / 2, height / 2);
+    return this.add.graphics({ x, y }).fillStyle(fill).fillRoundedRect(0, 0, width, height, radius)
+      .lineStyle(1, border).strokeRoundedRect(0, 0, width, height, radius);
+  }
+
+  private button(
+    x: number, y: number, width: number, height: number, label: string,
+    action: () => void, enabled = true, fill = COLOR.button,
+  ): void {
+    const body = this.roundedBox(x, y, width, height, fill, fill === COLOR.button ? COLOR.border : fill)
+      .setAlpha(enabled ? 1 : 0.45);
+    this.text(x + width / 2, y + height / 2, label, 15,
+      fill === COLOR.button ? TEXT.white : '#151b22').setOrigin(0.5).setAlpha(enabled ? 1 : 0.6);
+    if (enabled) body.setInteractive({ hitArea: new Phaser.Geom.Rectangle(0, 0, width, height),
+      hitAreaCallback: Phaser.Geom.Rectangle.Contains, useHandCursor: true })
+      .on('pointerover', () => body.setAlpha(0.8))
+      .on('pointerout', () => body.setAlpha(1)).on('pointerdown', action);
+  }
+
+  private car(id: PlayerCarId, x: number, y: number, width: number, height: number): void {
+    const size = getCarSize(this, id);
+    const scale = Math.min(width / size.width, height / size.height);
+    createCarSprite(this, x, y, id).setDisplaySize(size.width * scale, size.height * scale).setDepth(0);
+  }
+
+  private drawGarage(): void {
+    if (this.listCamera) this.cameras.remove(this.listCamera);
+    this.children.removeAll(true);
+    const id = this.viewedCar;
+    const car = PLAYER_CARS[id];
+    const condition = playerProgress.ownedCars[id];
+    const damaged = condition === 'damaged' || condition === 'broken';
+    this.add.image(0, 0, 'garage').setOrigin(0).setDisplaySize(GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT);
+    this.add.rectangle(0, 0, GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, 0x030911, 0.18).setOrigin(0);
+    this.text(34, 27, 'ГАРАЖ', 36).setFontStyle('bold');
+    this.text(36, 78, 'МАШИНЫ / УЛУЧШЕНИЯ / РАСКРАСКИ', 12, TEXT.muted);
+    this.panel(1000, 28, 248, 62);
+    this.text(1020, 36, 'БАЛАНС', 11, TEXT.muted);
+    this.text(1020, 52, `${playerProgress.money.toLocaleString('ru-RU')} ₽`, 25, TEXT.yellow);
+    this.panel(32, 118, 250, 538);
+    this.text(51, 139, 'АВТОМОБИЛИ', 13, TEXT.muted);
+    const firstCard = this.children.list.length;
+    CAR_IDS.forEach((carId, index) => this.drawCarCard(carId, CAR_LIST.y + index * (CAR_LIST.cardHeight + CAR_LIST.gap)));
+    this.carList = this.add.container(0, 0, this.children.list.slice(firstCard));
+    // Viewport обрезает список в обоих рендерах, без масок и фильтров.
+    this.listCamera = this.cameras.add(CAR_LIST.x * GAME_RENDER_SCALE, CAR_LIST.y * GAME_RENDER_SCALE,
+      CAR_LIST.width * GAME_RENDER_SCALE, CAR_LIST.height * GAME_RENDER_SCALE)
+      .setOrigin(0, 0).setZoom(GAME_RENDER_SCALE).setScroll(CAR_LIST.x, CAR_LIST.y + this.carScroll);
+    this.cameras.main.ignore(this.carList);
+    const contentHeight = CAR_IDS.length * (CAR_LIST.cardHeight + CAR_LIST.gap) - CAR_LIST.gap;
+    const thumbHeight = CAR_LIST.height * Math.min(1, CAR_LIST.height / contentHeight);
+    this.scrollThumbHeight = thumbHeight;
+    this.scrollThumb = this.roundedBox(272, CAR_LIST.y, 4, thumbHeight, 0x59dbcb, 0x59dbcb);
+    this.scrollThumb.y += this.carScroll / Math.max(1, contentHeight - CAR_LIST.height) * (CAR_LIST.height - thumbHeight);
+
+    this.text(318, 129, 'ВЫБРАННЫЙ АВТОМОБИЛЬ', 11, TEXT.muted);
+    this.text(316, 151, car.name, 30).setFontStyle('bold');
+    const status = condition === undefined ? 'НЕТ В ГАРАЖЕ'
+      : condition === 'broken' ? 'СЛОМАНА' : damaged ? 'ПОВРЕЖДЕНА' : 'ИСПРАВНА';
+    this.text(319, 205, `● ${status}`, 13, damaged ? TEXT.yellow : condition ? TEXT.teal : TEXT.muted);
+    this.button(740, 198, 126, 34, 'РЕМОНТ', () => this.openRepairDialog(), damaged,
+      damaged ? COLOR.yellow : COLOR.button);
+    this.car(id, CAR_BAY.x, CAR_BAY.y, CAR_BAY.width, CAR_BAY.height);
+    this.panel(308, 548, 558, 96);
+    const maximum = condition === 'broken' ? 0 : car.maxKmh * (damaged ? COLLISION_DAMAGE.maximumSpeedRatio : 1);
+    const shift = car.shiftSeconds * (damaged ? COLLISION_DAMAGE.shiftDurationMultiplier : 1);
+    this.text(328, 565, 'МАКС. СКОРОСТЬ', 11, TEXT.muted);
+    this.text(328, 596, `${Math.round(maximum)} км/ч`, 25);
+    this.text(522, 565, 'ПЕРЕКЛЮЧЕНИЕ', 11, TEXT.muted);
+    this.text(522, 596, `${shift.toFixed(2).replace('.', ',')} с`, 25);
+    this.text(718, 565, 'СОСТОЯНИЕ', 11, TEXT.muted);
+    this.text(718, 599, condition === 'broken' ? 'Сломана' : damaged ? 'Повреждена' : condition ? 'Исправна' : 'Не куплена', 16);
+
+    this.panel(894, 118, 354, 538);
+    this.text(916, 139, 'АВТОМОБИЛЬ', 13, TEXT.muted);
+    this.text(916, 181, 'Двигатель', 19);
+    this.text(916, 213, 'Стандартный', 14, TEXT.teal);
+    this.text(916, 279, 'Коробка', 19);
+    this.text(916, 311, 'transmission' in car ? `${car.transmission.gears.length} передач` : '6 передач', 14, TEXT.teal);
+    this.text(916, 380, 'РАСКРАСКА', 12, TEXT.muted);
+    this.text(916, 412, 'Текущая', 16);
+    this.text(916, 473, 'КОРОБКА ПЕРЕДАЧ', 12, TEXT.muted);
+    this.text(916, 504, 'Ручная · A / Z', 18);
+    const starterId = STARTER_CAR_IDS.find(starter => starter === id);
+    if (starterId !== undefined && (condition === undefined
+      || condition === 'broken' && PLAYER_CARS[starterId].purchasePriceRubles === 0)) {
+      const price = PLAYER_CARS[starterId].purchasePriceRubles;
+      this.button(916, 575, 308, 58, price === 0 ? 'Получить бесплатно' : `Купить за ${price} ₽`,
+        () => { if (selectStarterCar(starterId)) this.drawGarage(); }, playerProgress.money >= price, COLOR.accent);
+    } else if (condition !== undefined) {
+      this.button(916, 575, 308, 58, condition === 'broken' ? 'Нужен ремонт' : 'ИГРАТЬ →',
+        () => this.startTrip(), condition !== 'broken', COLOR.accent);
+    } else {
+      this.button(916, 575, 308, 58, 'Нет в гараже', () => {}, false);
+    }
+    this.listCamera.ignore(this.children.list.filter(object => object !== this.carList));
+  }
+
+  private drawCarCard(id: PlayerCarId, y: number): void {
+    const car = PLAYER_CARS[id];
+    const condition = playerProgress.ownedCars[id];
+    const selected = id === this.viewedCar;
+    this.roundedBox(CAR_LIST.x, y, CAR_LIST.width, CAR_LIST.cardHeight,
+      selected ? 0x132d39 : COLOR.panel, selected ? 0x59dbcb : COLOR.border)
+      .setInteractive({ hitArea: new Phaser.Geom.Rectangle(0, 0, CAR_LIST.width, CAR_LIST.cardHeight),
+        hitAreaCallback: Phaser.Geom.Rectangle.Contains, useHandCursor: true })
+      .on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+        const point = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+        if (point.y < CAR_LIST.y || point.y > CAR_LIST.y + CAR_LIST.height) return;
+        this.viewedCar = id;
+        selectOwnedCar(id);
+        this.drawGarage();
+      });
+    this.text(60, y + 12, car.name, 14);
+    this.car(id, 158, y + 71, 190, 70);
+    const status = condition === 'broken' ? 'Нужен ремонт' : condition === 'damaged' ? 'Есть повреждения'
+      : condition ? 'В гараже' : 'purchasePriceRubles' in car
+        ? car.purchasePriceRubles === 0 ? 'Бесплатно' : `${car.purchasePriceRubles} ₽` : 'Нет в гараже';
+    this.text(60, y + 113, status, 10, condition === 'healthy' ? TEXT.teal : TEXT.yellow);
+  }
+
+  private scrollCars(pointer: Phaser.Input.Pointer, _objects: Phaser.GameObjects.GameObject[], _dx: number, dy: number): void {
+    if (this.repairDialog) return;
+    const point = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    if (point.x < 32 || point.x > 282 || point.y < CAR_LIST.y || point.y > CAR_LIST.y + CAR_LIST.height) return;
+    const contentHeight = CAR_IDS.length * (CAR_LIST.cardHeight + CAR_LIST.gap) - CAR_LIST.gap;
+    const maximum = Math.max(0, contentHeight - CAR_LIST.height);
+    this.carScroll = Phaser.Math.Clamp(this.carScroll + dy * 0.5, 0, maximum);
+    if (this.listCamera) this.listCamera.scrollY = CAR_LIST.y + this.carScroll;
+    if (this.scrollThumb) this.scrollThumb.y = CAR_LIST.y + this.carScroll / Math.max(1, maximum)
+      * (CAR_LIST.height - this.scrollThumbHeight);
+  }
+
+  private startTrip(): void {
+    if (this.repairDialog || !selectOwnedCar(this.viewedCar)) return;
+    this.scene.start('OpenWorldScene');
+  }
+
+  private openRepairDialog(): void {
+    const id = this.viewedCar;
+    const condition = playerProgress.ownedCars[id];
+    if (this.repairDialog || condition !== 'damaged' && condition !== 'broken') return;
+    const missing = Math.max(0, CAR_REPAIR_PRICE_RUBLES - playerProgress.money);
+    const dialog = document.createElement('dialog');
+    dialog.className = 'wager-dialog menu-repair-dialog';
+    dialog.setAttribute('aria-labelledby', 'menu-repair-title');
+    dialog.innerHTML = `
+      <h2 id="menu-repair-title">Ремонт автомобиля</h2>
+      <p>${PLAYER_CARS[id].name}</p>
+      <p>Будут устранены все повреждения.</p>
+      <p class="wager-stake">Стоимость: <strong>${CAR_REPAIR_PRICE_RUBLES.toLocaleString('ru-RU')} ₽</strong></p>
+      <p>Баланс: ${playerProgress.money.toLocaleString('ru-RU')} ₽</p>
+      ${missing > 0 ? `<p>Не хватает ${missing.toLocaleString('ru-RU')} ₽</p>` : ''}
+      <div class="wager-actions">
+        <button type="button" ${missing > 0 ? 'disabled' : ''}>Отремонтировать</button>
+        <button type="button">Отменить</button>
+      </div>`;
+    dialog.querySelectorAll('button').forEach((button, index) => {
+      button.addEventListener('click', () => {
+        if (this.repairDialog !== dialog) return;
+        if (index === 0 && repairCar(id)) selectOwnedCar(id);
+        this.closeRepairDialog();
+        this.drawGarage();
+      });
+    });
+    dialog.addEventListener('cancel', event => { event.preventDefault(); this.closeRepairDialog(); });
+    dialog.addEventListener('close', () => { if (this.repairDialog === dialog) this.closeRepairDialog(); });
+    dialog.addEventListener('keydown', event => event.stopPropagation());
+    document.body.append(dialog);
+    this.repairDialog = dialog;
+    dialog.showModal();
+  }
+
+  private closeRepairDialog(): void {
+    const dialog = this.repairDialog;
+    this.repairDialog = null;
+    if (!dialog) return;
+    if (dialog.open) dialog.close();
+    dialog.remove();
   }
 }

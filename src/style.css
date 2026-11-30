@@ -162,6 +162,19 @@ canvas {
   filter: none;
 }
 
+.menu-repair-dialog {
+  border-color: #ffd275;
+}
+
+.menu-repair-dialog strong {
+  color: #ffd275;
+}
+
+.menu-repair-dialog .wager-actions button:first-child {
+  background: #ffd275;
+  color: #151b22;
+}
+
 @media (max-width: 600px) {
   .starter-cars {
     grid-template-columns: 1fr;
