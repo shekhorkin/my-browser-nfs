@@ -635,7 +635,8 @@ function createTutorialScene(id = 'starter-nissan') {
   scene.player.updateExhaust = () => {};
   scene.laneChange = new LaneChange(scene.player, balance.GAME_VIEW_HEIGHT);
   scene.cursors = Object.fromEntries(['up', 'down', 'left', 'right'].map(key => [key, { isDown: false }]));
-  scene.cameras = { main: { scrollX: 100, shake() {}, shakeEffect: { reset() {} } } };
+  scene.cameras = { main: { scrollX: 100, shake() {}, shakeEffect: { reset() {} },
+    setZoom(value) { this.zoom = value; return this; } } };
   scene.updateCamera = () => {};
   scene.pauseOverlay = { setVisible() {} };
   scene.tileWidth = 100;
@@ -652,6 +653,45 @@ function createTutorialScene(id = 'starter-nissan') {
   };
   return scene;
 }
+
+test('random zoom stays within one percent, keeps HUD size, freezes on pause and returns after stopping', () => {
+  const random = Phaser.Math.FloatBetween;
+  try {
+    for (const fps of [15, 60, 120]) {
+      const scene = createTutorialScene();
+      scene.updateCamera = OpenWorldScene.prototype.updateCamera;
+      scene.player.startDriving(speed(100));
+      scene.hud = { setScale(value) { this.scale = value; } };
+      const advance = seconds => {
+        for (let frame = 0; frame < seconds * fps; frame++) {
+          scene.updateCamera(1 / fps);
+          assert.ok(scene.cameraZoom >= 0.99 && scene.cameraZoom <= 1.01);
+          assert.ok(Math.abs(scene.cameras.main.zoom * scene.hud.scale - balance.GAME_RENDER_SCALE) < 1e-12);
+          assert.ok(Math.abs(scene.cameras.main.scrollY + balance.GAME_VIEW_HEIGHT / scene.cameraZoom / 2
+            - balance.GAME_VIEW_HEIGHT / 2) < 1e-9);
+        }
+      };
+      Phaser.Math.FloatBetween = (_min, max) => max;
+      advance(3);
+      assert.ok(scene.cameraZoom > 1);
+      const paused = [scene.cameraZoom, scene.cameraZoomRemaining];
+      scene.isPaused = true;
+      scene.update(0, 1000);
+      assert.deepEqual([scene.cameraZoom, scene.cameraZoomRemaining], paused);
+      scene.isPaused = false;
+      Phaser.Math.FloatBetween = min => min;
+      scene.cameraZoomRemaining = 0;
+      advance(3);
+      assert.ok(scene.cameraZoom < 1);
+      assert.ok(scene.viewWidth > balance.GAME_VIEW_WIDTH);
+      scene.player.startDriving(0);
+      advance(6);
+      assert.ok(Math.abs(scene.cameraZoom - 1) < 0.00001);
+    }
+  } finally {
+    Phaser.Math.FloatBetween = random;
+  }
+});
 
 function createGraphicsStub() {
   return {
@@ -1310,12 +1350,14 @@ function createOpenWorldTrip() {
     events: {},
     style: { color: '#ffffff' },
     setOrigin() { return this; }, setScrollFactor() { return this; }, setDepth() { return this; },
+    setScale(value) { this.scale = value; return this; },
     setVisible(value) { this.visible = value; return this; },
     setText(value) { this.text = value; return this; },
     setColor(value) { this.style.color = value; return this; },
     setInteractive() { return this; }, on(event, callback) { this.events[event] = callback; return this; },
   });
   const key = () => ({ isDown: false, justDown: false, reset() { this.justDown = false; } });
+  scene.children = { list: [] };
   scene.add = { text: display, rectangle: display, container: display, graphics: createGraphicsStub };
   scene.events = { once() {} };
   scene.input = { keyboard: {

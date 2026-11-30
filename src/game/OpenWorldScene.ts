@@ -20,7 +20,7 @@ import {
   OPEN_WORLD_RACE_PREPARATION, OPEN_WORLD_TUTORIAL_RACE, OPEN_WORLD_RACE_ALIGNMENT_ZONE,
   OPEN_WORLD_CRASH_TUTORIAL, CAR_REPAIR_PRICE_RUBLES,
   TRAFFIC_SPAWN_AHEAD_DISTANCE, CIVILIAN_TRAFFIC, RARE_TRAFFIC_TRUCK,
-  OPEN_WORLD_CAMERA_STOP_OFFSET_RATIO, OPEN_WORLD_CAMERA_CENTER_KMH, OPEN_WORLD_CAMERA_RESPONSE,
+  OPEN_WORLD_CAMERA_STOP_OFFSET_RATIO, OPEN_WORLD_CAMERA_CENTER_KMH, OPEN_WORLD_CAMERA_RESPONSE, OPEN_WORLD_CAMERA_ZOOM,
   OPEN_WORLD_CAMERA_DRIFT_START_KMH, OPEN_WORLD_CAMERA_DRIFT_FULL_KMH,
   OPEN_WORLD_CAMERA_DRIFT_AMPLITUDE, OPEN_WORLD_CAMERA_DRIFT_FREQUENCY, OPEN_WORLD_CAMERA_DRIFT_RESPONSE,
   OPEN_WORLD_CAMERA_SHIFT_FULL_KMH, OPEN_WORLD_CAMERA_SHIFT_MAX_AMPLITUDE, OPEN_WORLD_CAMERA_SHIFT_SECONDS,
@@ -92,6 +92,10 @@ export class OpenWorldScene extends Phaser.Scene {
   private roadTiles: Phaser.GameObjects.Image[][] = [];
   private cameraOffsetX = 0;
   private cameraTime = 0;
+  private cameraZoom = 1;
+  private cameraZoomTarget = 1;
+  private cameraZoomRemaining = 0;
+  private hud?: Phaser.GameObjects.Container;
   private cameraDriftStrength = 0;
   private cameraShift: { elapsed: number; amplitude: number } | null = null;
   private readonly rearEndContacts = new Set<Phaser.GameObjects.Image>();
@@ -150,11 +154,14 @@ export class OpenWorldScene extends Phaser.Scene {
       playerProgress.freeDriveHintPending = false;
     }
     this.laneChange = new LaneChange(this.player, height);
+    this.cameraZoom = this.cameraZoomTarget = 1;
+    this.cameraZoomRemaining = 0;
     this.cameraOffsetX = this.getCameraOffset(0);
     this.cameraTime = 0;
     this.cameraDriftStrength = 0;
     this.cameraShift = null;
 
+    const hudStart = this.children.list.length;
     this.controlsHint = this.add.text(width / 2, 20,
       `↑ — газ | ↓ — тормоз | ← / → — перестроение\nA — передача выше | Z — ниже | R — начать заново\nF — аварийки (вызов: ${OPEN_WORLD_RACE_CHALLENGE_SECONDS} с рядом) | G — гараж | P — пауза | Esc — меню`, {
         resolution: GAME_RENDER_SCALE,
@@ -192,6 +199,8 @@ export class OpenWorldScene extends Phaser.Scene {
     }).setOrigin(0.5);
     this.pauseOverlay = this.add.container(0, 0, [shade, pauseText])
       .setScrollFactor(0).setDepth(PAUSE_OVERLAY_DEPTH).setVisible(false);
+    this.hud = this.add.container(0, 0, this.children.list.slice(hudStart))
+      .setScrollFactor(0).setDepth(HUD_DEPTH);
 
     this.cursors = this.input.keyboard!.createCursorKeys();
     this.shiftUpKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.A);
@@ -338,7 +347,7 @@ export class OpenWorldScene extends Phaser.Scene {
       const others = this.traffic.flatMap((other, otherIndex) => otherIndex === index ? [] : [{
         ...trafficStates[otherIndex], occupiedLanes: other.state.occupiedLanes,
       }]);
-      car.update(seconds, this.cameras.main.scrollX, GAME_VIEW_WIDTH, trafficPlayer, others, !preparing);
+      car.update(seconds, this.cameras.main.scrollX, this.viewWidth, trafficPlayer, others, !preparing);
       // Повторный спаун сразу занимает новое место и для следующей машины в этом кадре.
       if (car.body !== previousBody) trafficStates[index] = car.state;
     });
@@ -353,7 +362,7 @@ export class OpenWorldScene extends Phaser.Scene {
       return false;
     });
     if (this.player.isEngineBroken) this.race?.forfeit();
-    this.race?.update(this.getPlayerTrafficState(), this.traffic, this.cameras.main.scrollX, GAME_VIEW_WIDTH, seconds);
+    this.race?.update(this.getPlayerTrafficState(), this.traffic, this.cameras.main.scrollX, this.viewWidth, seconds);
     if (this.isTutorialRace && this.race?.phase === 'finished' && this.race.result === 'win'
       && !playerProgress.tutorialRewardClaimed) {
       playerProgress.money += OPEN_WORLD_TUTORIAL_RACE.rewardRubles;
@@ -426,7 +435,7 @@ export class OpenWorldScene extends Phaser.Scene {
     const playerKmh = this.player.currentSpeed / PIXELS_PER_METER * KMH_PER_MPS;
     const lane = this.laneChange.lane;
     const lanes = double ? [lane, lane + (lane === 0 ? 1 : -1)] : [lane];
-    const cars = lanes.map((spawnLane, index) => new TrafficCar(this, this.cameras.main.scrollX, GAME_VIEW_WIDTH, spawnLane,
+    const cars = lanes.map((spawnLane, index) => new TrafficCar(this, this.cameras.main.scrollX, this.viewWidth, spawnLane,
       { sprite: index === 0 ? settings.sprite : settings.secondSprite, x: this.player.body.x + settings.minimumSpawnDistance }));
     const speedKmh = Math.min(Math.max(settings.minimumSpeedKmh, playerKmh - settings.speedDifferenceKmh),
       ...cars.map(car => car.maximumRaceKmh));
@@ -435,7 +444,7 @@ export class OpenWorldScene extends Phaser.Scene {
     const maximumLength = Math.max(...cars.map(car => car.body.displayWidth));
     const reactionSeconds = double ? settings.doubleReactionSeconds : settings.reactionSeconds;
     const x = Math.max(
-      this.cameras.main.scrollX + GAME_VIEW_WIDTH + TRAFFIC_SPAWN_AHEAD_DISTANCE + maximumLength / 2,
+      this.cameras.main.scrollX + this.viewWidth + TRAFFIC_SPAWN_AHEAD_DISTANCE + maximumLength / 2,
       this.player.body.x + Math.max(settings.minimumSpawnDistance,
         closingSpeed * reactionSeconds + (this.player.body.displayWidth + maximumLength) / 2)
     );
@@ -485,8 +494,8 @@ export class OpenWorldScene extends Phaser.Scene {
     const settings = OPEN_WORLD_CHALLENGE_TUTORIAL;
     const lane = this.laneChange.lane;
     const size = getCarSize(this, settings.sprite);
-    const x = this.cameras.main.scrollX + GAME_VIEW_WIDTH + TRAFFIC_SPAWN_AHEAD_DISTANCE + size.width / 2;
-    const opponent = new TrafficCar(this, this.cameras.main.scrollX, GAME_VIEW_WIDTH, lane === 0 ? 1 : lane - 1,
+    const x = this.cameras.main.scrollX + this.viewWidth + TRAFFIC_SPAWN_AHEAD_DISTANCE + size.width / 2;
+    const opponent = new TrafficCar(this, this.cameras.main.scrollX, this.viewWidth, lane === 0 ? 1 : lane - 1,
       { sprite: settings.sprite, x });
     const playerKmh = this.player.currentSpeed / PIXELS_PER_METER * KMH_PER_MPS;
     opponent.setTutorialSpeed(retry ? OPEN_WORLD_RACE_PREPARATION.startKmh
@@ -708,7 +717,7 @@ export class OpenWorldScene extends Phaser.Scene {
     }
     tracking.seconds += seconds;
     if (tracking.seconds < OPEN_WORLD_OPPONENT_RETURN.offscreenSeconds) return;
-    opponent.relocateAhead(left + GAME_VIEW_WIDTH,
+    opponent.relocateAhead(left + this.viewWidth,
       [this.getPlayerTrafficState(), ...this.traffic.filter(car => car !== opponent).map(car => car.state)]);
     tracking.seconds = 0;
     this.rearEndContacts.delete(opponent.body);
@@ -731,7 +740,7 @@ export class OpenWorldScene extends Phaser.Scene {
   private isChallengeNearby(car: TrafficCar): boolean {
     const cameraLeft = this.cameras.main.scrollX;
     const halfLength = car.body.displayWidth / 2;
-    return car.body.x + halfLength >= cameraLeft && car.body.x - halfLength <= cameraLeft + GAME_VIEW_WIDTH
+    return car.body.x + halfLength >= cameraLeft && car.body.x - halfLength <= cameraLeft + this.viewWidth
       && Math.abs(getCarFrontX(car.state) - getCarFrontX(this.getPlayerTrafficState())) <= OPEN_WORLD_RACE_CHALLENGE_DISTANCE;
   }
 
@@ -748,7 +757,7 @@ export class OpenWorldScene extends Phaser.Scene {
         const race = this.beginTutorialRace(tutorial.opponent);
         race.phase = 'staging';
         tutorial.opponent.setPreparationSpeed(OPEN_WORLD_RACE_PREPARATION.startKmh, true);
-        race.update(this.getPlayerTrafficState(), this.traffic, this.cameras.main.scrollX, GAME_VIEW_WIDTH, 0);
+        race.update(this.getPlayerTrafficState(), this.traffic, this.cameras.main.scrollX, this.viewWidth, 0);
       }
       return;
     }
@@ -794,7 +803,7 @@ export class OpenWorldScene extends Phaser.Scene {
     const left = this.cameras.main.scrollX;
     return this.traffic.filter(car => car !== opponent
       && car.body.x + car.body.displayWidth / 2 >= left
-      && car.body.x - car.body.displayWidth / 2 <= left + GAME_VIEW_WIDTH)
+      && car.body.x - car.body.displayWidth / 2 <= left + this.viewWidth)
       .map(car => ({ car, body: car.body }));
   }
 
@@ -921,7 +930,7 @@ export class OpenWorldScene extends Phaser.Scene {
         || this.player.shouldShiftUp;
       this.laneChange.update(step, gas, brake, shiftUp, this.player.shouldShiftDown);
       this.updateCamera(step);
-      opponent?.update(step, this.cameras.main.scrollX, GAME_VIEW_WIDTH, playerBefore, [], false);
+      opponent?.update(step, this.cameras.main.scrollX, this.viewWidth, playerBefore, [], false);
       if (opponent && botBefore) {
         this.resolveRearEndContacts(playerBefore, [{ car: opponent, body: opponent.body, state: botBefore }]);
       }
@@ -933,7 +942,7 @@ export class OpenWorldScene extends Phaser.Scene {
         if (opponent) opponent.setTutorialSpeed(opponent.state.speedX / OPEN_WORLD_MOVEMENT_SCALE / PIXELS_PER_METER * KMH_PER_MPS);
         if (remaining > 0) {
           this.player.update(remaining, this.cursors.up.isDown, this.cursors.down.isDown, false, false);
-          opponent?.update(remaining, this.cameras.main.scrollX, GAME_VIEW_WIDTH, this.getPlayerTrafficState(), [], false);
+          opponent?.update(remaining, this.cameras.main.scrollX, this.viewWidth, this.getPlayerTrafficState(), [], false);
           this.updateCollisionShakes(remaining);
           this.updateCamera(remaining);
         }
@@ -942,15 +951,15 @@ export class OpenWorldScene extends Phaser.Scene {
       if (tutorial.phase === 'prepare' && !this.laneChange.isActive && !this.player.isShifting
         && Math.abs(kmh - settings.playerKmh) <= settings.speedToleranceKmh) {
         const size = getCarSize(this, settings.sprite);
-        const x = this.cameras.main.scrollX + GAME_VIEW_WIDTH + TRAFFIC_SPAWN_AHEAD_DISTANCE + size.width / 2;
-        const car = new TrafficCar(this, this.cameras.main.scrollX, GAME_VIEW_WIDTH, this.laneChange.lane,
+        const x = this.cameras.main.scrollX + this.viewWidth + TRAFFIC_SPAWN_AHEAD_DISTANCE + size.width / 2;
+        const car = new TrafficCar(this, this.cameras.main.scrollX, this.viewWidth, this.laneChange.lane,
           { sprite: settings.sprite, x });
         car.setTutorialSpeed(settings.playerKmh - settings.approachDifferenceKmh);
         tutorial.opponent = car;
         tutorial.phase = 'approach';
         this.traffic.push(car);
       } else if (tutorial.phase === 'approach' && opponent) {
-        const right = this.cameras.main.scrollX + GAME_VIEW_WIDTH - settings.screenMargin;
+        const right = this.cameras.main.scrollX + this.viewWidth - settings.screenMargin;
         if (opponent.body.x + opponent.body.displayWidth / 2 < right) tutorial.visibleSeconds += step;
         const gap = opponent.body.x - this.player.body.x - (opponent.body.displayWidth + this.player.body.displayWidth) / 2;
         if (tutorial.visibleSeconds >= settings.visibleSeconds && gap <= settings.brakeGap) {
@@ -1182,7 +1191,7 @@ export class OpenWorldScene extends Phaser.Scene {
     const cameraLeft = this.cameras.main.scrollX;
     const x = this.player.currentSpeed === 0
       ? cameraLeft - TRAFFIC_SPAWN_AHEAD_DISTANCE - size.width / 2
-      : cameraLeft + GAME_VIEW_WIDTH + TRAFFIC_SPAWN_AHEAD_DISTANCE + size.width / 2;
+      : cameraLeft + this.viewWidth + TRAFFIC_SPAWN_AHEAD_DISTANCE + size.width / 2;
     const vehicles = [this.getPlayerTrafficState(), ...this.traffic.map(car => car.state)];
     const firstLane = Phaser.Math.Between(0, ROAD_LANE_COUNT - 1);
     const lanes = Array.from({ length: ROAD_LANE_COUNT }, (_, index) => (firstLane + index) % ROAD_LANE_COUNT);
@@ -1190,7 +1199,7 @@ export class OpenWorldScene extends Phaser.Scene {
       || Math.abs(vehicle.x - x) > (vehicle.length + size.width) / 2 + CIVILIAN_TRAFFIC.spawnClearance));
     if (lane === undefined) return;
 
-    const car = new TrafficCar(this, cameraLeft, GAME_VIEW_WIDTH, lane, { sprite, x });
+    const car = new TrafficCar(this, cameraLeft, this.viewWidth, lane, { sprite, x });
     if (rareTruck) setCarSprite(car.body, RARE_TRUCK_SPRITE);
     this.traffic.push(car);
     this.spawnsUntilRareTruck = rareTruck
@@ -1201,6 +1210,22 @@ export class OpenWorldScene extends Phaser.Scene {
 
   private updateCamera(seconds: number): void {
     const kmh = Math.abs(this.player.currentSpeed) / PIXELS_PER_METER * KMH_PER_MPS;
+    if (kmh === 0) {
+      this.cameraZoomTarget = 1;
+      this.cameraZoomRemaining = 0;
+    } else if (seconds > 0) {
+      this.cameraZoomRemaining -= seconds;
+      if (this.cameraZoomRemaining <= 0) {
+        const settings = OPEN_WORLD_CAMERA_ZOOM;
+        this.cameraZoomTarget = Phaser.Math.FloatBetween(1 - settings.amplitude, 1 + settings.amplitude);
+        this.cameraZoomRemaining = Phaser.Math.FloatBetween(settings.minSeconds, settings.maxSeconds);
+      }
+    }
+    this.cameraZoom += (this.cameraZoomTarget - this.cameraZoom)
+      * (1 - Math.exp(-OPEN_WORLD_CAMERA_ZOOM.response * seconds));
+    this.cameras.main.setZoom(GAME_RENDER_SCALE * this.cameraZoom);
+    this.cameras.main.scrollY = GAME_VIEW_HEIGHT / 2 * (1 - 1 / this.cameraZoom);
+    this.hud?.setScale(1 / this.cameraZoom);
     const framingBlend = 1 - Math.exp(-OPEN_WORLD_CAMERA_RESPONSE * seconds);
     this.cameraOffsetX += (this.getCameraOffset(kmh) - this.cameraOffsetX) * framingBlend;
     const motionStrength = Phaser.Math.Clamp(kmh / OPEN_WORLD_CAMERA_SHIFT_FULL_KMH, 0, 1);
@@ -1219,14 +1244,18 @@ export class OpenWorldScene extends Phaser.Scene {
     this.cameraTime += seconds;
     const drift = Math.sin(this.cameraTime * Math.PI * 2 * OPEN_WORLD_CAMERA_DRIFT_FREQUENCY)
       * OPEN_WORLD_CAMERA_DRIFT_AMPLITUDE * this.cameraDriftStrength * motionStrength;
-    this.cameras.main.scrollX = this.player.body.x - GAME_VIEW_WIDTH / 2
+    this.cameras.main.scrollX = this.player.body.x - this.viewWidth / 2
       + this.cameraOffsetX + drift + this.updateCameraShift(seconds);
   }
 
   private getCameraOffset(kmh: number): number {
     const progress = Phaser.Math.Clamp(kmh / OPEN_WORLD_CAMERA_CENTER_KMH, 0, 1);
     // Положительное смещение камеры оставляет машину слева; целевое смещение на пороге нулевое.
-    return GAME_VIEW_WIDTH * OPEN_WORLD_CAMERA_STOP_OFFSET_RATIO * (1 - progress);
+    return this.viewWidth * OPEN_WORLD_CAMERA_STOP_OFFSET_RATIO * (1 - progress);
+  }
+
+  private get viewWidth(): number {
+    return GAME_VIEW_WIDTH / this.cameraZoom;
   }
 
   private startCameraShift(kmh: number): void {
@@ -1265,11 +1294,12 @@ export class OpenWorldScene extends Phaser.Scene {
     }
     const roadHeight = LANE_SPACING * ROAD_LANE_COUNT;
     const vergeHeight = (height - roadHeight) / 2;
+    const padding = height / 2 * (1 / (1 - OPEN_WORLD_CAMERA_ZOOM.amplitude) - 1);
     this.tileWidth = source.width * roadHeight / (ROAD_ASPHALT_BOTTOM - ROAD_ASPHALT_TOP);
     const bands = [
-      { frame: 'upper', y: 0, height: vergeHeight },
+      { frame: 'upper', y: -padding, height: vergeHeight + padding },
       { frame: 'asphalt', y: vergeHeight, height: roadHeight },
-      { frame: 'lower', y: vergeHeight + roadHeight, height: vergeHeight },
+      { frame: 'lower', y: vergeHeight + roadHeight, height: vergeHeight + padding },
     ];
     this.roadTiles = [];
     const tileCount = Math.ceil(width / this.tileWidth) + OPEN_WORLD_ROAD_BUFFER_TILES;

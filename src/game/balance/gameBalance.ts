@@ -292,6 +292,13 @@ export const OPEN_WORLD_LANE_CHANGE_STRAIGHTEN_SPEED = 350;
 export const OPEN_WORLD_CAMERA_STOP_OFFSET_RATIO = 0.34;
 export const OPEN_WORLD_CAMERA_CENTER_KMH = 160;
 export const OPEN_WORLD_CAMERA_RESPONSE = 2.5;
+// Случайный зум: амплитуда — доля масштаба, интервалы — секунды, response — скорость сглаживания.
+export const OPEN_WORLD_CAMERA_ZOOM = {
+  amplitude: 0.01,
+  minSeconds: 2,
+  maxSeconds: 4,
+  response: 1.5,
+} as const;
 // Медленное движение вперёд-назад: скорости в км/ч, амплитуда в пикселях, частота в Гц.
 export const OPEN_WORLD_CAMERA_DRIFT_START_KMH = 100;
 export const OPEN_WORLD_CAMERA_DRIFT_FULL_KMH = 200;
