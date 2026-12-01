@@ -81,6 +81,52 @@ export const ROAD_ASPHALT_BOTTOM = 628;
 export const ROAD_LANE_COUNT = 3;
 // Скорость перемещения по миру относительно показаний приборов и расчёта двигателя.
 export const OPEN_WORLD_MOVEMENT_SCALE = 3.5;
+// Старт на площадке: X — доля ширины участка, Y — доля верхней части фона.
+// Длина выезда — мировые пиксели, скорость — км/ч, шаг движения — секунды.
+export const WORKSHOP_DEPARTURE = {
+  spawnXRatio: 0.46,
+  spawnYRatio: 0.8,
+  distance: 300,
+  exitSpeedKmh: 67.5,
+  speedKmh: 80,
+  accelerationMultiplier: 2.25,
+  // Участок автоматического заноса на дороге, в мировых пикселях.
+  roadDriftDistance: 600,
+  // Длины — мировые пиксели, углы — градусы, response/grip — скорость реакции в 1/с.
+  drift: {
+    entryOffsetY: 60,
+    wheelBase: 64,
+    steeringGain: 1.8,
+    steeringDamping: 0.2,
+    maxSteerDegrees: 30,
+    maxHeadingDegrees: 48,
+    maxYawDegreesPerSecond: 110,
+    yawResponse: 8,
+    targetResponse: 8,
+    positionGain: 4,
+    velocityDamping: 1.3,
+    grip: 2,
+    recoveryGrip: 6.5,
+    recoveryStart: 0.55,
+    positionTolerance: 0.75,
+    angleToleranceDegrees: 1,
+  },
+  stepSeconds: 1 / 120,
+  smoke: {
+    emitEverySeconds: 0.04,
+    lifetime: 0.95,
+    maxParticles: 48,
+    minDrift: 0.15,
+    rearXRatio: -0.34,
+    wheelYRatio: 0.35,
+    startRadius: 4,
+    growthPerSecond: 14,
+    driftBackSpeed: 8,
+    color: 0xd8dce2,
+    alpha: 0.36,
+    softLayers: 3,
+  },
+} as const;
 // Первый шаг обучения: длительность сообщения об успехе в секундах.
 export const OPEN_WORLD_LAUNCH_TUTORIAL = {
   successSeconds: 2,
