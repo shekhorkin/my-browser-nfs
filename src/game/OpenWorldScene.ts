@@ -5,7 +5,7 @@ import { HintCard } from './HintCard';
 import { Brakes } from './Brakes';
 import { TrafficCar, type TrafficPlayerState } from './TrafficCar';
 import { LaneChange } from './LaneChange';
-import { isMissionCoinCollected } from './missionCoinPickup';
+import { getMissionCoinPickupTime } from './missionCoinPickup';
 import { playerProgress, selectStarterCar, repairSelectedCar } from './playerProgress';
 import { PLAYER_CARS, STARTER_CAR_IDS } from './balance/playerCarBalance';
 import { OpenWorldRace, getCarFrontX, isRaceAlignmentReady } from './OpenWorldRace';
@@ -14,7 +14,8 @@ import { preloadCars, TRAFFIC_SPRITES, getCarSize, setCarSprite, RARE_TRUCK_SPRI
 import {
   GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE,
   LANE_SPACING, ROAD_ASPHALT_TOP, ROAD_ASPHALT_BOTTOM, REAR_END_IMPACT,
-  ROAD_LANE_COUNT, OPEN_WORLD_MOVEMENT_SCALE, OPEN_WORLD_ROAD_BUFFER_TILES, WORKSHOP_DEPARTURE, WORKSHOP_CAMERA, MISSION_COINS,
+  ROAD_LANE_COUNT, OPEN_WORLD_MOVEMENT_SCALE, OPEN_WORLD_ROAD_BUFFER_TILES, WORKSHOP_DEPARTURE, WORKSHOP_CAMERA,
+  MISSION_COINS, TIMED_DISTANCE_MISSION, MISSION_FINISH_LINE,
   OPEN_WORLD_DOUBLE_LANE_CHANGE_HOLD_SECONDS,
   OPEN_WORLD_LAUNCH_TUTORIAL, OPEN_WORLD_LANE_TUTORIAL, OPEN_WORLD_CHALLENGE_TUTORIAL,
   OPEN_WORLD_RACE_CHALLENGE_DISTANCE, OPEN_WORLD_RACE_CHALLENGE_SECONDS, OPEN_WORLD_RACE_REWARD_RUBLES,
@@ -83,6 +84,12 @@ export class OpenWorldScene extends Phaser.Scene {
   private coinNotice = '';
   private coinNoticeRemaining = 0;
   private coinFlash: { image: Phaser.GameObjects.Image; elapsed: number } | null = null;
+  private timedMission: { finishX: number; remainingSeconds: number } | null = null;
+  private timedMissionPanel?: Phaser.GameObjects.Container;
+  private timedMissionText?: Phaser.GameObjects.Text;
+  private missionDistancePanel?: Phaser.GameObjects.Container;
+  private missionDistanceText?: Phaser.GameObjects.Text;
+  private missionFinishLine?: Phaser.GameObjects.Graphics;
   private recoveryGoalText?: Phaser.GameObjects.Text;
   private garageButton?: Phaser.GameObjects.Container;
   private freeDriveHintRemaining = 0;
@@ -244,6 +251,30 @@ export class OpenWorldScene extends Phaser.Scene {
       fontFamily: 'system-ui, sans-serif', fontSize: '18px', color: '#eef4fb', lineSpacing: 4,
     });
     this.tripStatsPanel = this.add.container(20, 20, [tripBackground, tripTitle, this.tripStatsText])
+      .setScrollFactor(0).setDepth(HUD_DEPTH).setVisible(false);
+    const missionBackground = this.add.graphics()
+      .fillStyle(0x08121c, 0.9).fillRoundedRect(0, 0, 180, 72, 12)
+      .lineStyle(1, 0x59dbcb, 0.65).strokeRoundedRect(0, 0, 180, 72, 12);
+    const missionTitle = this.add.text(90, 10, 'ВРЕМЯ', {
+        resolution: GAME_RENDER_SCALE,
+        fontFamily: 'system-ui, sans-serif', fontSize: '12px', color: '#59dbcb',
+      }).setOrigin(0.5, 0);
+    this.timedMissionText = this.add.text(90, 30, '', {
+      resolution: GAME_RENDER_SCALE,
+      fontFamily: 'system-ui, sans-serif', fontSize: '26px', color: '#eef4fb',
+    }).setOrigin(0.5, 0);
+    this.timedMissionPanel = this.add.container(width / 2 - 90, 20,
+      [missionBackground, missionTitle, this.timedMissionText])
+      .setScrollFactor(0).setDepth(HUD_DEPTH).setVisible(false);
+    const distanceBackground = this.add.graphics()
+      .fillStyle(0x08121c, 0.9).fillRoundedRect(0, 0, 80, 34, 10)
+      .lineStyle(1, 0x59dbcb, 0.65).strokeRoundedRect(0, 0, 80, 34, 10);
+    this.missionDistanceText = this.add.text(40, 17, '', {
+      resolution: GAME_RENDER_SCALE,
+      fontFamily: 'system-ui, sans-serif', fontSize: '18px', color: '#59dbcb',
+    }).setOrigin(0.5);
+    this.missionDistancePanel = this.add.container(width - 100, height / 2 - 17,
+      [distanceBackground, this.missionDistanceText])
       .setScrollFactor(0).setDepth(HUD_DEPTH).setVisible(false);
     const transmissionHint = playerProgress.transmissionMode === 'automatic'
       ? 'Автоматическая коробка   R Заново' : 'A Передача выше   Z Передача ниже   R Заново';
@@ -546,17 +577,33 @@ export class OpenWorldScene extends Phaser.Scene {
         this.coinFlash = null;
       }
     }
+    const beforeFront = getCarFrontX(playerBefore);
+    const afterFront = getCarFrontX(this.getPlayerTrafficState());
+    if (this.timedMission) {
+      this.updateTimedMission(seconds, beforeFront, afterFront);
+      return;
+    }
     if (this.player.isEngineBroken) return;
     if (this.missionCoin) {
       const coin = this.missionCoin;
-      if (isMissionCoinCollected(playerBefore, this.getPlayerTrafficState(), coin.image,
-        MISSION_COINS.diameter * MISSION_COINS.pickupRadiusRatio)) {
+      const pickupTime = getMissionCoinPickupTime(playerBefore, this.getPlayerTrafficState(), coin.image,
+        MISSION_COINS.diameter * MISSION_COINS.pickupRadiusRatio);
+      if (pickupTime !== null) {
         this.coinNotice = coin.type.message;
         this.coinNoticeRemaining = MISSION_COINS.noticeSeconds;
         this.coinFlash = {
           image: coin.image.setTint(MISSION_COINS.flashColor).setTintMode(Phaser.TintModes.FILL)
             .setDepth(MISSION_COINS.flashDepth), elapsed: 0,
         };
+        if (coin.type.texture === 'mission-timed-coin') {
+          this.coinNoticeRemaining = 0;
+          const pickupFront = beforeFront + (afterFront - beforeFront) * pickupTime;
+          const finishX = pickupFront + TIMED_DISTANCE_MISSION.distanceMeters * PIXELS_PER_METER * OPEN_WORLD_MOVEMENT_SCALE;
+          this.timedMission = { finishX, remainingSeconds: TIMED_DISTANCE_MISSION.durationSeconds };
+          this.createMissionFinishLine(finishX);
+          // До касания монеты движение и время не относятся к заданию.
+          this.updateTimedMission(seconds * (1 - pickupTime), pickupFront, afterFront);
+        }
       } else if (coin.image.x + MISSION_COINS.diameter / 2 >= this.cameras.main.scrollX) {
         return;
       } else {
@@ -584,6 +631,45 @@ export class OpenWorldScene extends Phaser.Scene {
     this.nextCoinType = (this.nextCoinType + 1) % MISSION_COIN_TYPES.length;
   }
 
+  private updateTimedMission(seconds: number, beforeFront: number, afterFront: number): void {
+    const mission = this.timedMission;
+    if (!mission) return;
+    const settings = TIMED_DISTANCE_MISSION;
+    // В длинном кадре учитываем только движение до истечения таймера.
+    const activeFraction = seconds > 0 ? Math.min(1, mission.remainingSeconds / seconds) : 0;
+    const frontAtDeadline = beforeFront + (afterFront - beforeFront) * activeFraction;
+    mission.remainingSeconds = Math.max(0, mission.remainingSeconds - seconds);
+    const success = frontAtDeadline >= mission.finishX - 1e-6;
+    if (!success && mission.remainingSeconds > 1e-6) return;
+    this.timedMission = null;
+    if (success) playerProgress.money += settings.rewardRubles;
+    else this.clearMissionFinishLine();
+    this.coinNotice = success ? `Задание выполнено! +${settings.rewardRubles} ₽.` : 'Время вышло. Задание не выполнено.';
+    this.coinNoticeRemaining = MISSION_COINS.noticeSeconds;
+  }
+
+  private createMissionFinishLine(x: number): void {
+    this.clearMissionFinishLine();
+    const settings = MISSION_FINISH_LINE;
+    const height = ROAD_LANE_COUNT * LANE_SPACING;
+    const width = settings.cellSize * settings.columns;
+    const graphics = this.add.graphics().setPosition(x, (GAME_VIEW_HEIGHT - height) / 2)
+      .setDepth(settings.depth).setVisible(false);
+    for (let row = 0; row * settings.cellSize < height; row++) {
+      for (let column = 0; column < settings.columns; column++) {
+        graphics.fillStyle((row + column) % 2 === 0 ? settings.lightColor : settings.darkColor)
+          .fillRect(column * settings.cellSize - width / 2, row * settings.cellSize, settings.cellSize,
+            Math.min(settings.cellSize, height - row * settings.cellSize));
+      }
+    }
+    this.missionFinishLine = graphics;
+  }
+
+  private clearMissionFinishLine(): void {
+    this.missionFinishLine?.destroy();
+    this.missionFinishLine = undefined;
+  }
+
   private clearMissionCoins(): void {
     this.missionCoin?.image.destroy();
     this.coinFlash?.image.destroy();
@@ -591,6 +677,8 @@ export class OpenWorldScene extends Phaser.Scene {
     this.coinSpawnRemaining = MISSION_COINS.firstSpawnSeconds;
     this.coinNotice = '';
     this.coinNoticeRemaining = 0;
+    this.timedMission = null;
+    this.clearMissionFinishLine();
   }
 
   private updateWorkshopDeparture(seconds: number): number {
@@ -1451,6 +1539,7 @@ export class OpenWorldScene extends Phaser.Scene {
 
   private returnToGarage(): boolean {
     if (!this.canFinishTrip()) return false;
+    this.clearMissionCoins();
     this.scene.start('MenuScene', { tripStartMoney: this.tripStartMoney });
     return true;
   }
@@ -1725,6 +1814,24 @@ export class OpenWorldScene extends Phaser.Scene {
         ? `Награда: +${this.rewardNoticeRubles} ₽.\nДеньги нужны для покупки машин и ремонта.` : '',
         this.coinNoticeRemaining > 0 ? this.coinNotice : '', damageMessage].filter(Boolean).join('\n');
     this.raceMessage.setText(message).setVisible(message.length > 0);
+    this.timedMissionPanel?.setVisible(this.timedMission !== null);
+    const lineHalfWidth = MISSION_FINISH_LINE.cellSize * MISSION_FINISH_LINE.columns / 2;
+    const lineVisible = this.missionFinishLine !== undefined
+      && this.missionFinishLine.x - lineHalfWidth <= this.cameras.main.scrollX + this.viewWidth;
+    if (this.missionFinishLine && this.missionFinishLine.x + lineHalfWidth < this.cameras.main.scrollX) {
+      this.clearMissionFinishLine();
+    } else {
+      this.missionFinishLine?.setVisible(lineVisible);
+    }
+    this.missionDistancePanel?.setVisible(this.timedMission !== null && !lineVisible);
+    if (this.timedMission) {
+      const mission = this.timedMission;
+      const time = mission.remainingSeconds.toFixed(1).replace('.', ',');
+      this.timedMissionText?.setText(`${time} с`);
+      const meters = Math.max(0, Math.ceil((mission.finishX - getCarFrontX(this.getPlayerTrafficState()))
+        / (PIXELS_PER_METER * OPEN_WORLD_MOVEMENT_SCALE)));
+      this.missionDistanceText?.setText(`${meters} м`);
+    }
     const notice = TRIP_STATS_NOTICE;
     const noticeAge = this.tripSeconds % notice.intervalSeconds;
     const showStats = this.workshopDeparture === 'driving' && this.tripSeconds >= notice.intervalSeconds

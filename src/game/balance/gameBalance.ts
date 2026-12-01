@@ -98,6 +98,19 @@ export const MISSION_COINS = {
   depth: 1,
   flashDepth: 4,
 } as const;
+export const TIMED_DISTANCE_MISSION = {
+  distanceMeters: 500,
+  durationSeconds: 20,
+  rewardRubles: 100,
+} as const;
+// Шахматная линия поперёк дороги: размеры — мировые пиксели.
+export const MISSION_FINISH_LINE = {
+  cellSize: 12,
+  columns: 2,
+  lightColor: 0xeef4fb,
+  darkColor: 0x08121c,
+  depth: 0,
+} as const;
 // Старт на площадке: X — доля ширины участка, Y — доля верхней части фона.
 // Длина выезда — мировые пиксели, скорость — км/ч, шаг движения — секунды.
 export const WORKSHOP_DEPARTURE = {

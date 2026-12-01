@@ -2,11 +2,11 @@ import type { TrafficPlayerState } from './TrafficCar';
 
 type CarPose = Pick<TrafficPlayerState, 'x' | 'y' | 'length' | 'width' | 'angle'>;
 
-// Проверяем весь путь между кадрами. Зону кузова немного расширяет радиус монеты:
-// подбор прощает касание краем, но не захватывает соседнюю полосу.
-export function isMissionCoinCollected(
+// Проверяем весь путь между кадрами. Радиус монеты немного расширяет зону кузова.
+// Возвращаем долю кадра от 0 до 1 в момент касания; null — монета не задета.
+export function getMissionCoinPickupTime(
   before: CarPose, after: CarPose, coin: { x: number; y: number }, radius: number,
-): boolean {
+): number | null {
   const radians = (before.angle + after.angle) * Math.PI / 360;
   const cosine = Math.cos(radians);
   const sine = Math.sin(radians);
@@ -21,14 +21,14 @@ export function isMissionCoinCollected(
     [-offsetX * sine + offsetY * cosine, -dx * sine + dy * cosine, before.width / 2 + radius],
   ]) {
     if (Math.abs(motion) < 1e-8) {
-      if (Math.abs(position) > extent) return false;
+      if (Math.abs(position) > extent) return null;
       continue;
     }
     const a = (position - extent) / motion;
     const b = (position + extent) / motion;
     entry = Math.max(entry, Math.min(a, b));
     exit = Math.min(exit, Math.max(a, b));
-    if (entry > exit) return false;
+    if (entry > exit) return null;
   }
-  return true;
+  return entry;
 }
