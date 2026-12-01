@@ -91,6 +91,7 @@ export const MISSION_COINS = {
   retrySeconds: 0.5,
   screenMargin: 80,
   trafficClearance: 160,
+  coinClearance: 40,
   noticeSeconds: 2.5,
   flashSeconds: 0.25,
   flashGrowth: 0.8,
@@ -102,6 +103,21 @@ export const TIMED_DISTANCE_MISSION = {
   distanceMeters: 500,
   durationSeconds: 20,
   rewardRubles: 100,
+} as const;
+export const SPEED_BUFF = {
+  firstSpawnSeconds: 2,
+  spawnMinSeconds: 4,
+  spawnMaxSeconds: 7,
+  durationSeconds: 5,
+  maxSpeedBonusKmh: 40,
+  accelerationMultiplier: 1.5,
+  coinSizeRatio: 0.5,
+  warningDistanceMeters: 100,
+  warningDiameter: 20,
+  warningRightInset: 20,
+  color: 0x5dff77,
+  glowLayers: 3,
+  pulseHz: 1.5,
 } as const;
 // Шахматная линия поперёк дороги: размеры — мировые пиксели.
 export const MISSION_FINISH_LINE = {

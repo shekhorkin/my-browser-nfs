@@ -15,7 +15,7 @@ import {
   GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE,
   LANE_SPACING, ROAD_ASPHALT_TOP, ROAD_ASPHALT_BOTTOM, REAR_END_IMPACT,
   ROAD_LANE_COUNT, OPEN_WORLD_MOVEMENT_SCALE, OPEN_WORLD_ROAD_BUFFER_TILES, WORKSHOP_DEPARTURE, WORKSHOP_CAMERA,
-  MISSION_COINS, TIMED_DISTANCE_MISSION, MISSION_FINISH_LINE,
+  MISSION_COINS, TIMED_DISTANCE_MISSION, MISSION_FINISH_LINE, SPEED_BUFF,
   OPEN_WORLD_DOUBLE_LANE_CHANGE_HOLD_SECONDS,
   OPEN_WORLD_LAUNCH_TUTORIAL, OPEN_WORLD_LANE_TUTORIAL, OPEN_WORLD_CHALLENGE_TUTORIAL,
   OPEN_WORLD_RACE_CHALLENGE_DISTANCE, OPEN_WORLD_RACE_CHALLENGE_SECONDS, OPEN_WORLD_RACE_REWARD_RUBLES,
@@ -42,8 +42,11 @@ const TRIP_STATS_NOTICE = { intervalSeconds: 60, displaySeconds: 5, fadeSeconds:
 const MISSION_COIN_TYPES = [
   { texture: 'mission-rival-coin', url: rivalCoinUrl, message: 'Монета: гонка с соперником.' },
   { texture: 'mission-timed-coin', url: timedCoinUrl, message: 'Монета: расстояние на время.' },
-  { texture: 'mission-speed-coin', url: speedCoinUrl, message: 'Монета: удержание скорости.' },
 ] as const;
+const SPEED_BUFF_COIN = { texture: 'mission-speed-coin', url: speedCoinUrl, message: 'Буст! +40 км/ч и усиленный разгон.' };
+type RoadCoin = {
+  image: Phaser.GameObjects.Image; lane: number; diameter: number; type: { texture: string; message: string };
+};
 
 // Временная визуализация границ, используемых проверкой столкновений.
 const DEBUG_HITBOXES = false;
@@ -78,18 +81,26 @@ export class OpenWorldScene extends Phaser.Scene {
   private tripSeconds = 0;
   private tripDistanceMeters = 0;
   private tripStartMoney = 0;
-  private missionCoin: { image: Phaser.GameObjects.Image; lane: number; type: typeof MISSION_COIN_TYPES[number] } | null = null;
+  private missionCoin: RoadCoin | null = null;
+  private buffCoin: RoadCoin | null = null;
+  private buffSpawnRemaining: number = SPEED_BUFF.firstSpawnSeconds;
   private coinSpawnRemaining: number = MISSION_COINS.firstSpawnSeconds;
   private nextCoinType = 0;
   private coinNotice = '';
   private coinNoticeRemaining = 0;
-  private coinFlash: { image: Phaser.GameObjects.Image; elapsed: number } | null = null;
+  private coinFlashes: { image: Phaser.GameObjects.Image; diameter: number; elapsed: number }[] = [];
+  private coinGlow?: Phaser.GameObjects.Graphics;
+  private coinGlowElapsed = 0;
   private timedMission: { finishX: number; remainingSeconds: number } | null = null;
   private timedMissionPanel?: Phaser.GameObjects.Container;
   private timedMissionText?: Phaser.GameObjects.Text;
   private missionDistancePanel?: Phaser.GameObjects.Container;
   private missionDistanceText?: Phaser.GameObjects.Text;
   private missionFinishLine?: Phaser.GameObjects.Graphics;
+  private speedBuffRemaining = 0;
+  private speedBuffPanel?: Phaser.GameObjects.Container;
+  private speedBuffText?: Phaser.GameObjects.Text;
+  private buffWarning?: Phaser.GameObjects.Image;
   private recoveryGoalText?: Phaser.GameObjects.Text;
   private garageButton?: Phaser.GameObjects.Container;
   private freeDriveHintRemaining = 0;
@@ -164,7 +175,7 @@ export class OpenWorldScene extends Phaser.Scene {
     preloadCars(this);
     if (!this.textures.exists('road')) this.load.image('road', roadUrl);
     if (!this.textures.exists('workshop-road')) this.load.image('workshop-road', workshopRoadUrl);
-    MISSION_COIN_TYPES.forEach(type => {
+    [...MISSION_COIN_TYPES, SPEED_BUFF_COIN].forEach(type => {
       if (!this.textures.exists(type.texture)) this.load.image(type.texture, type.url);
     });
     Dashboard.preload(this);
@@ -265,6 +276,23 @@ export class OpenWorldScene extends Phaser.Scene {
     }).setOrigin(0.5, 0);
     this.timedMissionPanel = this.add.container(width / 2 - 90, 20,
       [missionBackground, missionTitle, this.timedMissionText])
+      .setScrollFactor(0).setDepth(HUD_DEPTH).setVisible(false);
+    const speedBackground = this.add.graphics()
+      .fillStyle(0x08121c, 0.9).fillRoundedRect(0, 0, 180, 72, 12)
+      .lineStyle(1, SPEED_BUFF.color, 0.65).strokeRoundedRect(0, 0, 180, 72, 12);
+    const speedTitle = this.add.text(16, 10, `БУСТ +${SPEED_BUFF.maxSpeedBonusKmh} км/ч`, {
+      resolution: GAME_RENDER_SCALE,
+      fontFamily: 'system-ui, sans-serif', fontSize: '14px', color: '#5dff77',
+    });
+    this.speedBuffText = this.add.text(16, 32, '', {
+      resolution: GAME_RENDER_SCALE,
+      fontFamily: 'system-ui, sans-serif', fontSize: '24px', color: '#eef4fb',
+    });
+    this.speedBuffPanel = this.add.container(width / 2 + 106, 20,
+      [speedBackground, speedTitle, this.speedBuffText])
+      .setScrollFactor(0).setDepth(HUD_DEPTH).setVisible(false);
+    this.buffWarning = this.add.image(width - SPEED_BUFF.warningRightInset, height / 2, SPEED_BUFF_COIN.texture)
+      .setDisplaySize(SPEED_BUFF.warningDiameter, SPEED_BUFF.warningDiameter).setTint(SPEED_BUFF.color)
       .setScrollFactor(0).setDepth(HUD_DEPTH).setVisible(false);
     const distanceBackground = this.add.graphics()
       .fillStyle(0x08121c, 0.9).fillRoundedRect(0, 0, 80, 34, 10)
@@ -417,7 +445,8 @@ export class OpenWorldScene extends Phaser.Scene {
     let nextShiftDown = shiftDown;
     do {
       // Старт и финиш могут попасть внутрь кадра: движение до и после них считаем отдельно.
-      const seconds = Math.min(remaining, this.race?.secondsToBoundary ?? remaining);
+      const seconds = Math.min(remaining, this.race?.secondsToBoundary ?? remaining,
+        this.speedBuffRemaining > 0 ? this.speedBuffRemaining : remaining);
       this.updateWorld(seconds, nextShiftUp, nextShiftDown);
       remaining -= seconds;
       nextShiftUp = nextShiftDown = false;
@@ -451,6 +480,7 @@ export class OpenWorldScene extends Phaser.Scene {
     this.rewardNoticeRemaining = Math.max(0, this.rewardNoticeRemaining - seconds);
     this.freeDriveHintRemaining = Math.max(0, this.freeDriveHintRemaining - seconds);
     const startAnimationWasActive = this.tripStartElapsed !== null;
+    const buffWasActive = this.speedBuffRemaining > 0;
     this.updateCollisionShakes(seconds);
     this.updateDriftSmoke(seconds);
     this.drawDriftSmoke();
@@ -513,6 +543,7 @@ export class OpenWorldScene extends Phaser.Scene {
       if (car.body !== previousBody) trafficStates[index] = car.state;
     });
     if (this.resolveRearEndContacts(trafficPlayer, trafficBefore)) this.updateCamera(0);
+    if (buffWasActive) this.updateSpeedBuff(seconds);
     this.tripSeconds += seconds;
     // Учитываем продвижение после ограничения столкновением; масштаб движения не ускоряет одометр.
     this.tripDistanceMeters += Math.max(0, this.player.body.x - trafficPlayer.x)
@@ -565,18 +596,22 @@ export class OpenWorldScene extends Phaser.Scene {
 
   private updateMissionCoins(seconds: number, playerBefore: TrafficPlayerState): void {
     if (this.workshopDeparture !== 'driving' || this.tripStartElapsed !== null
-      || this.launchTutorial !== 'done' || this.laneTutorial || this.challengeTutorial || this.crashTutorial || this.race) return;
+      || this.launchTutorial !== 'done') return;
     this.coinNoticeRemaining = Math.max(0, this.coinNoticeRemaining - seconds);
-    if (this.coinFlash) {
-      this.coinFlash.elapsed += seconds;
-      const progress = Math.min(1, this.coinFlash.elapsed / MISSION_COINS.flashSeconds);
-      const size = MISSION_COINS.diameter * (1 + progress * MISSION_COINS.flashGrowth);
-      this.coinFlash.image.setDisplaySize(size, size).setAlpha(1 - progress);
-      if (progress === 1) {
-        this.coinFlash.image.destroy();
-        this.coinFlash = null;
-      }
+    if (this.coinGlow) {
+      this.coinGlowElapsed += seconds;
+      this.coinGlow.setAlpha(0.75 + 0.25 * Math.sin(this.coinGlowElapsed * SPEED_BUFF.pulseHz * Math.PI * 2));
     }
+    this.coinFlashes = this.coinFlashes.filter(flash => {
+      flash.elapsed += seconds;
+      const progress = Math.min(1, flash.elapsed / MISSION_COINS.flashSeconds);
+      const size = flash.diameter * (1 + progress * MISSION_COINS.flashGrowth);
+      flash.image.setDisplaySize(size, size).setAlpha(1 - progress);
+      if (progress === 1) flash.image.destroy();
+      return progress < 1;
+    });
+    if (!this.player.isEngineBroken) this.updateBuffCoin(seconds, playerBefore);
+    if (this.laneTutorial || this.challengeTutorial || this.crashTutorial || this.race) return;
     const beforeFront = getCarFrontX(playerBefore);
     const afterFront = getCarFrontX(this.getPlayerTrafficState());
     if (this.timedMission) {
@@ -587,14 +622,9 @@ export class OpenWorldScene extends Phaser.Scene {
     if (this.missionCoin) {
       const coin = this.missionCoin;
       const pickupTime = getMissionCoinPickupTime(playerBefore, this.getPlayerTrafficState(), coin.image,
-        MISSION_COINS.diameter * MISSION_COINS.pickupRadiusRatio);
+        coin.diameter * MISSION_COINS.pickupRadiusRatio);
       if (pickupTime !== null) {
-        this.coinNotice = coin.type.message;
-        this.coinNoticeRemaining = MISSION_COINS.noticeSeconds;
-        this.coinFlash = {
-          image: coin.image.setTint(MISSION_COINS.flashColor).setTintMode(Phaser.TintModes.FILL)
-            .setDepth(MISSION_COINS.flashDepth), elapsed: 0,
-        };
+        this.playCoinPickup(coin);
         if (coin.type.texture === 'mission-timed-coin') {
           this.coinNoticeRemaining = 0;
           const pickupFront = beforeFront + (afterFront - beforeFront) * pickupTime;
@@ -604,7 +634,7 @@ export class OpenWorldScene extends Phaser.Scene {
           // До касания монеты движение и время не относятся к заданию.
           this.updateTimedMission(seconds * (1 - pickupTime), pickupFront, afterFront);
         }
-      } else if (coin.image.x + MISSION_COINS.diameter / 2 >= this.cameras.main.scrollX) {
+      } else if (coin.image.x + coin.diameter / 2 >= this.cameras.main.scrollX) {
         return;
       } else {
         coin.image.destroy();
@@ -617,18 +647,70 @@ export class OpenWorldScene extends Phaser.Scene {
     this.coinSpawnRemaining = Math.max(0, this.coinSpawnRemaining - seconds);
     if (this.coinSpawnRemaining > 0) return;
     this.coinSpawnRemaining = MISSION_COINS.retrySeconds;
-    const x = this.cameras.main.scrollX + this.viewWidth + MISSION_COINS.screenMargin + MISSION_COINS.diameter / 2;
+    const type = MISSION_COIN_TYPES[this.nextCoinType];
+    this.missionCoin = this.spawnRoadCoin(type, MISSION_COINS.diameter);
+    if (this.missionCoin) this.nextCoinType = (this.nextCoinType + 1) % MISSION_COIN_TYPES.length;
+  }
+
+  private updateBuffCoin(seconds: number, playerBefore: TrafficPlayerState): void {
+    if (this.buffCoin) {
+      const coin = this.buffCoin;
+      if (getMissionCoinPickupTime(playerBefore, this.getPlayerTrafficState(), coin.image,
+        coin.diameter * MISSION_COINS.pickupRadiusRatio) !== null) {
+        this.playCoinPickup(coin);
+        this.speedBuffRemaining = SPEED_BUFF.durationSeconds;
+        this.player.setSpeedBuff(true);
+      } else if (coin.image.x + coin.diameter / 2 >= this.cameras.main.scrollX) {
+        return;
+      } else {
+        coin.image.destroy();
+      }
+      this.buffCoin = null;
+      this.coinGlow?.destroy();
+      this.coinGlow = undefined;
+      this.buffSpawnRemaining = Phaser.Math.FloatBetween(SPEED_BUFF.spawnMinSeconds, SPEED_BUFF.spawnMaxSeconds);
+      return;
+    }
+    if (this.player.currentSpeed <= 0) return;
+    this.buffSpawnRemaining = Math.max(0, this.buffSpawnRemaining - seconds);
+    if (this.buffSpawnRemaining > 0) return;
+    this.buffSpawnRemaining = MISSION_COINS.retrySeconds;
+    const diameter = MISSION_COINS.diameter * SPEED_BUFF.coinSizeRatio;
+    const warningX = getCarFrontX(this.getPlayerTrafficState())
+      + SPEED_BUFF.warningDistanceMeters * PIXELS_PER_METER * OPEN_WORLD_MOVEMENT_SCALE;
+    this.buffCoin = this.spawnRoadCoin(SPEED_BUFF_COIN, diameter, warningX);
+    if (!this.buffCoin) return;
+    const { image } = this.buffCoin;
+    image.setTint(SPEED_BUFF.color);
+    this.coinGlowElapsed = 0;
+    this.coinGlow = this.add.graphics().setPosition(image.x, image.y).setDepth(MISSION_COINS.depth - 1);
+    for (let layer = 0; layer < SPEED_BUFF.glowLayers; layer++) {
+      this.coinGlow.fillStyle(SPEED_BUFF.color, 0.12).fillCircle(0, 0, diameter * (0.9 - layer * 0.15));
+    }
+  }
+
+  private playCoinPickup(coin: RoadCoin): void {
+    this.coinNotice = coin.type.message;
+    this.coinNoticeRemaining = MISSION_COINS.noticeSeconds;
+    this.coinFlashes.push({
+      image: coin.image.setTint(MISSION_COINS.flashColor).setTintMode(Phaser.TintModes.FILL)
+        .setDepth(MISSION_COINS.flashDepth), diameter: coin.diameter, elapsed: 0,
+    });
+  }
+
+  private spawnRoadCoin(type: RoadCoin['type'], diameter: number, minimumX = -Infinity): RoadCoin | null {
+    const x = Math.max(minimumX, this.cameras.main.scrollX + this.viewWidth + MISSION_COINS.screenMargin + diameter / 2);
     const firstLane = Phaser.Math.Between(0, ROAD_LANE_COUNT - 1);
     const lane = Array.from({ length: ROAD_LANE_COUNT }, (_, index) => (firstLane + index) % ROAD_LANE_COUNT)
       .find(candidate => this.traffic.every(car => !car.state.occupiedLanes.includes(candidate)
-        || Math.abs(car.body.x - x) > car.body.displayWidth / 2 + MISSION_COINS.diameter / 2 + MISSION_COINS.trafficClearance));
-    if (lane === undefined) return;
+        || Math.abs(car.body.x - x) > car.body.displayWidth / 2 + diameter / 2 + MISSION_COINS.trafficClearance)
+        && [this.missionCoin, this.buffCoin].every(coin => !coin || coin.lane !== candidate
+          || Math.abs(coin.image.x - x) > (coin.diameter + diameter) / 2 + MISSION_COINS.coinClearance));
+    if (lane === undefined) return null;
     const y = GAME_VIEW_HEIGHT / 2 + (lane - (ROAD_LANE_COUNT - 1) / 2) * LANE_SPACING;
-    const type = MISSION_COIN_TYPES[this.nextCoinType];
     const image = this.add.image(x, y, type.texture)
-      .setDisplaySize(MISSION_COINS.diameter, MISSION_COINS.diameter).setDepth(MISSION_COINS.depth);
-    this.missionCoin = { image, lane, type };
-    this.nextCoinType = (this.nextCoinType + 1) % MISSION_COIN_TYPES.length;
+      .setDisplaySize(diameter, diameter).setDepth(MISSION_COINS.depth);
+    return { image, lane, diameter, type };
   }
 
   private updateTimedMission(seconds: number, beforeFront: number, afterFront: number): void {
@@ -665,6 +747,11 @@ export class OpenWorldScene extends Phaser.Scene {
     this.missionFinishLine = graphics;
   }
 
+  private updateSpeedBuff(seconds: number): void {
+    this.speedBuffRemaining = this.player.isEngineBroken ? 0 : Math.max(0, this.speedBuffRemaining - seconds);
+    if (this.speedBuffRemaining === 0) this.player.setSpeedBuff(false);
+  }
+
   private clearMissionFinishLine(): void {
     this.missionFinishLine?.destroy();
     this.missionFinishLine = undefined;
@@ -672,12 +759,21 @@ export class OpenWorldScene extends Phaser.Scene {
 
   private clearMissionCoins(): void {
     this.missionCoin?.image.destroy();
-    this.coinFlash?.image.destroy();
-    this.missionCoin = this.coinFlash = null;
+    this.buffCoin?.image.destroy();
+    this.coinFlashes.forEach(flash => flash.image.destroy());
+    this.coinFlashes = [];
+    this.missionCoin = this.buffCoin = null;
     this.coinSpawnRemaining = MISSION_COINS.firstSpawnSeconds;
+    this.buffSpawnRemaining = SPEED_BUFF.firstSpawnSeconds;
+    this.buffWarning?.setVisible(false);
     this.coinNotice = '';
     this.coinNoticeRemaining = 0;
     this.timedMission = null;
+    this.speedBuffRemaining = 0;
+    this.player?.setSpeedBuff(false);
+    this.coinGlow?.destroy();
+    this.coinGlow = undefined;
+    this.coinGlowElapsed = 0;
     this.clearMissionFinishLine();
   }
 
@@ -1595,8 +1691,8 @@ export class OpenWorldScene extends Phaser.Scene {
     const vehicles = [this.getPlayerTrafficState(), ...this.traffic.map(car => car.state)];
     const firstLane = Phaser.Math.Between(0, ROAD_LANE_COUNT - 1);
     const lanes = Array.from({ length: ROAD_LANE_COUNT }, (_, index) => (firstLane + index) % ROAD_LANE_COUNT);
-    const lane = lanes.find(lane => (!this.missionCoin || this.missionCoin.lane !== lane
-      || Math.abs(this.missionCoin.image.x - x) > (MISSION_COINS.diameter + size.width) / 2 + MISSION_COINS.trafficClearance)
+    const lane = lanes.find(lane => [this.missionCoin, this.buffCoin].every(coin => !coin || coin.lane !== lane
+      || Math.abs(coin.image.x - x) > (coin.diameter + size.width) / 2 + MISSION_COINS.trafficClearance)
       && vehicles.every(vehicle => !vehicle.occupiedLanes.includes(lane)
       || Math.abs(vehicle.x - x) > (vehicle.length + size.width) / 2 + CIVILIAN_TRAFFIC.spawnClearance));
     if (lane === undefined) return;
@@ -1814,7 +1910,24 @@ export class OpenWorldScene extends Phaser.Scene {
         ? `Награда: +${this.rewardNoticeRubles} ₽.\nДеньги нужны для покупки машин и ремонта.` : '',
         this.coinNoticeRemaining > 0 ? this.coinNotice : '', damageMessage].filter(Boolean).join('\n');
     this.raceMessage.setText(message).setVisible(message.length > 0);
-    this.timedMissionPanel?.setVisible(this.timedMission !== null);
+    const activeMission = this.timedMission;
+    this.timedMissionPanel?.setVisible(activeMission !== null);
+    if (activeMission) this.timedMissionText?.setText(`${activeMission.remainingSeconds.toFixed(1).replace('.', ',')} с`);
+    this.speedBuffPanel?.setVisible(this.speedBuffRemaining > 0);
+    if (this.speedBuffRemaining > 0) this.speedBuffText?.setText(`${this.speedBuffRemaining.toFixed(1).replace('.', ',')} с`);
+    const buff = this.buffCoin;
+    const buffDistance = buff ? buff.image.x - getCarFrontX(this.getPlayerTrafficState()) : Infinity;
+    const showBuffWarning = this.workshopDeparture === 'driving' && this.tripStartElapsed === null
+      && !this.player.isEngineBroken && buff !== null && buffDistance > 0
+      && buffDistance <= SPEED_BUFF.warningDistanceMeters * PIXELS_PER_METER * OPEN_WORLD_MOVEMENT_SCALE + 1e-6
+      && buff.image.x - buff.diameter / 2 > this.cameras.main.scrollX + this.viewWidth;
+    const warningY = buff ? (buff.image.y - this.cameras.main.scrollY) * this.cameraZoom : GAME_VIEW_HEIGHT / 2;
+    this.buffWarning?.setVisible(showBuffWarning)
+      .setPosition(GAME_VIEW_WIDTH - SPEED_BUFF.warningRightInset, warningY);
+    // Указатель баффа на средней полосе не перекрывает компактную плашку метров.
+    const overlapsDistanceBadge = showBuffWarning && Math.abs(warningY - GAME_VIEW_HEIGHT / 2) < 17 + SPEED_BUFF.warningDiameter / 2;
+    this.missionDistancePanel?.setPosition(GAME_VIEW_WIDTH - 100 - (overlapsDistanceBadge ? SPEED_BUFF.warningDiameter + 12 : 0),
+      GAME_VIEW_HEIGHT / 2 - 17);
     const lineHalfWidth = MISSION_FINISH_LINE.cellSize * MISSION_FINISH_LINE.columns / 2;
     const lineVisible = this.missionFinishLine !== undefined
       && this.missionFinishLine.x - lineHalfWidth <= this.cameras.main.scrollX + this.viewWidth;
@@ -1826,8 +1939,6 @@ export class OpenWorldScene extends Phaser.Scene {
     this.missionDistancePanel?.setVisible(this.timedMission !== null && !lineVisible);
     if (this.timedMission) {
       const mission = this.timedMission;
-      const time = mission.remainingSeconds.toFixed(1).replace('.', ',');
-      this.timedMissionText?.setText(`${time} с`);
       const meters = Math.max(0, Math.ceil((mission.finishX - getCarFrontX(this.getPlayerTrafficState()))
         / (PIXELS_PER_METER * OPEN_WORLD_MOVEMENT_SCALE)));
       this.missionDistanceText?.setText(`${meters} м`);
