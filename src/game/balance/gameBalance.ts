@@ -345,6 +345,22 @@ export const OPEN_WORLD_CAMERA_ZOOM = {
   maxSeconds: 4,
   response: 1.5,
 } as const;
+// Постановка выезда: масштаб относительно игрового, длительности — секунды.
+export const WORKSHOP_CAMERA = {
+  departureZoom: 1.18,
+  followResponse: 5,
+  followLagSeconds: 0.08,
+  playerScreenXRatio: 0.42,
+  playerScreenYRatio: 0.42,
+  counterHeadingDegrees: 5,
+  shakeSeconds: 0.15,
+  shakeIntensity: 0.0006,
+  startZoom: 1.23,
+  startPunchSeconds: 0.15,
+  returnSeconds: 0.7,
+  startTextSeconds: 0.65,
+  startTextFadeSeconds: 0.3,
+} as const;
 // Медленное движение вперёд-назад: скорости в км/ч, амплитуда в пикселях, частота в Гц.
 export const OPEN_WORLD_CAMERA_DRIFT_START_KMH = 100;
 export const OPEN_WORLD_CAMERA_DRIFT_FULL_KMH = 200;

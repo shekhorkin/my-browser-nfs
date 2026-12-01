@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import garageUrl from '../assets/garage-background.png';
 import { preloadCars, createCarSprite, getCarSize } from './carSprites';
 import { PLAYER_CARS, STARTER_CAR_IDS, type PlayerCarId } from './balance/playerCarBalance';
-import { playerProgress, selectOwnedCar, selectStarterCar, repairCar } from './playerProgress';
+import { playerProgress, selectOwnedCar, selectStarterCar, repairCar, type TransmissionMode } from './playerProgress';
 import {
   GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE, CAR_REPAIR_PRICE_RUBLES, COLLISION_DAMAGE,
 } from './balance/gameBalance';
@@ -138,7 +138,13 @@ export class MenuScene extends Phaser.Scene {
     this.text(916, 380, 'РАСКРАСКА', 12, TEXT.muted);
     this.text(916, 412, 'Текущая', 16);
     this.text(916, 473, 'КОРОБКА ПЕРЕДАЧ', 12, TEXT.muted);
-    this.text(916, 504, 'Ручная · A / Z', 18);
+    const transmissionModes = [['manual', 'Ручная'], ['automatic', 'Автомат']] as const;
+    transmissionModes.forEach(([mode, label], index) => {
+      this.button(916 + index * 160, 500, 148, 38, label, () => this.selectTransmission(mode), true,
+        playerProgress.transmissionMode === mode ? COLOR.accent : COLOR.button);
+    });
+    this.text(916, 546, playerProgress.transmissionMode === 'manual'
+      ? 'A — выше · Z — ниже' : 'Газ и тормоз — под твоим контролем', 12, TEXT.muted);
     const starterId = STARTER_CAR_IDS.find(starter => starter === id);
     if (starterId !== undefined && (condition === undefined
       || condition === 'broken' && PLAYER_CARS[starterId].purchasePriceRubles === 0)) {
@@ -187,6 +193,12 @@ export class MenuScene extends Phaser.Scene {
     if (this.listCamera) this.listCamera.scrollY = CAR_LIST.y + this.carScroll;
     if (this.scrollThumb) this.scrollThumb.y = CAR_LIST.y + this.carScroll / Math.max(1, maximum)
       * (CAR_LIST.height - this.scrollThumbHeight);
+  }
+
+  private selectTransmission(mode: TransmissionMode): void {
+    if (this.repairDialog || playerProgress.transmissionMode === mode) return;
+    playerProgress.transmissionMode = mode;
+    this.drawGarage();
   }
 
   private startTrip(): void {

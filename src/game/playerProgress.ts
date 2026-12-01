@@ -2,6 +2,7 @@ import { PLAYER_CARS, type PlayerCarId, type StarterCarId } from './balance/play
 import { CAR_REPAIR_PRICE_RUBLES } from './balance/gameBalance';
 
 export type CarCondition = 'healthy' | 'damaged' | 'broken';
+export type TransmissionMode = 'manual' | 'automatic';
 
 interface PlayerProgress {
   money: number;
@@ -10,6 +11,7 @@ interface PlayerProgress {
   recoveryCar: PlayerCarId | null;
   freeDriveHintPending: boolean;
   selectedCar: PlayerCarId;
+  transmissionMode: TransmissionMode;
   // Отсутствующая модель ещё не принадлежит игроку. Состояние хранится отдельно для каждой машины.
   ownedCars: Partial<Record<PlayerCarId, CarCondition>>;
 }
@@ -22,6 +24,7 @@ export const playerProgress: PlayerProgress = {
   recoveryCar: null,
   freeDriveHintPending: false,
   selectedCar: 'starter-nissan',
+  transmissionMode: 'manual',
   ownedCars: { 'starter-nissan': 'healthy' },
 };
 

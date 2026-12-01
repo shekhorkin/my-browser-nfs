@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { PlayerCar } from './PlayerCar';
 import { Dashboard } from './Dashboard';
+import { HintCard } from './HintCard';
 import { Brakes } from './Brakes';
 import { TrafficCar, type TrafficPlayerState } from './TrafficCar';
 import { LaneChange } from './LaneChange';
@@ -12,7 +13,7 @@ import { preloadCars, TRAFFIC_SPRITES, getCarSize, setCarSprite, RARE_TRUCK_SPRI
 import {
   GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE,
   LANE_SPACING, ROAD_ASPHALT_TOP, ROAD_ASPHALT_BOTTOM, REAR_END_IMPACT,
-  ROAD_LANE_COUNT, OPEN_WORLD_MOVEMENT_SCALE, OPEN_WORLD_ROAD_BUFFER_TILES, WORKSHOP_DEPARTURE,
+  ROAD_LANE_COUNT, OPEN_WORLD_MOVEMENT_SCALE, OPEN_WORLD_ROAD_BUFFER_TILES, WORKSHOP_DEPARTURE, WORKSHOP_CAMERA,
   OPEN_WORLD_DOUBLE_LANE_CHANGE_HOLD_SECONDS,
   OPEN_WORLD_LAUNCH_TUTORIAL, OPEN_WORLD_LANE_TUTORIAL, OPEN_WORLD_CHALLENGE_TUTORIAL,
   OPEN_WORLD_RACE_CHALLENGE_DISTANCE, OPEN_WORLD_RACE_CHALLENGE_SECONDS, OPEN_WORLD_RACE_REWARD_RUBLES,
@@ -55,7 +56,7 @@ export class OpenWorldScene extends Phaser.Scene {
   private restartKey!: Phaser.Input.Keyboard.Key;
   private garageKey!: Phaser.Input.Keyboard.Key;
   private dashboard!: Dashboard;
-  private controlsHint?: Phaser.GameObjects.Text;
+  private controlsHint?: HintCard;
   private balanceText?: Phaser.GameObjects.Text;
   private recoveryGoalText?: Phaser.GameObjects.Text;
   private garageButton?: Phaser.GameObjects.Text;
@@ -82,7 +83,7 @@ export class OpenWorldScene extends Phaser.Scene {
   private wagerOverlay: HTMLDialogElement | null = null;
   private repairDialogOpen = false;
   private race: OpenWorldRace | null = null;
-  private raceMessage!: Phaser.GameObjects.Text;
+  private raceMessage!: HintCard;
   private challengeReady = false;
   private opponentReturn: { opponent: TrafficCar; body: Phaser.GameObjects.Image; seconds: number } | null = null;
   private challenge: {
@@ -109,6 +110,12 @@ export class OpenWorldScene extends Phaser.Scene {
   private cameraZoom = 1;
   private cameraZoomTarget = 1;
   private cameraZoomRemaining = 0;
+  private departureCameraStrength = 0;
+  private departureFollow = { x: 0, y: 0 };
+  private departureShakeTriggered = false;
+  private tripStartElapsed: number | null = null;
+  private tripStartZoom = 1;
+  private startText?: Phaser.GameObjects.Text;
   private hud?: Phaser.GameObjects.Container;
   private cameraDriftStrength = 0;
   private cameraShift: { elapsed: number; amplitude: number } | null = null;
@@ -142,6 +149,12 @@ export class OpenWorldScene extends Phaser.Scene {
     this.workshopRoadProgress = 0;
     this.workshopVelocity = { x: 0, y: 0 };
     this.workshopYawRate = 0;
+    this.departureCameraStrength = 0;
+    this.departureFollow = { x: 0, y: 0 };
+    this.departureShakeTriggered = false;
+    this.tripStartElapsed = null;
+    this.tripStartZoom = 1;
+    this.cameras.main.shakeEffect.reset();
     this.clearDriftSmoke();
     this.launchShiftHintShown = false;
     this.shiftHintShown = false;
@@ -176,7 +189,7 @@ export class OpenWorldScene extends Phaser.Scene {
     this.workshopStartY = -padding + (roadTop + padding) * WORKSHOP_DEPARTURE.spawnYRatio;
     this.player.body.x = this.workshopStartX;
     this.player.body.y = this.workshopStartY;
-    this.cameraZoom = this.cameraZoomTarget = 1;
+    this.cameraZoom = this.cameraZoomTarget = WORKSHOP_CAMERA.departureZoom;
     this.cameraZoomRemaining = 0;
     this.cameraOffsetX = this.getCameraOffset(0);
     this.cameraTime = 0;
@@ -184,12 +197,10 @@ export class OpenWorldScene extends Phaser.Scene {
     this.cameraShift = null;
 
     const hudStart = this.children.list.length;
-    this.controlsHint = this.add.text(width / 2, 20,
-      '↑ — газ | ↓ — тормоз | ← / → — перестроение\nA — передача выше | Z — ниже | R — начать заново\nG — гараж | P — пауза | Esc — меню', {
-        resolution: GAME_RENDER_SCALE,
-        fontFamily: 'system-ui, sans-serif', fontSize: '18px', color: '#ffffff',
-        backgroundColor: '#0f172a', padding: { x: 12, y: 8 }, align: 'center',
-      }).setOrigin(0.5, 0).setScrollFactor(0).setDepth(HUD_DEPTH);
+    const transmissionHint = playerProgress.transmissionMode === 'automatic'
+      ? 'Автоматическая коробка   R Заново' : 'A Передача выше   Z Передача ниже   R Заново';
+    this.controlsHint = new HintCard(this, width / 2, 20,
+      `↑ Газ   ↓ Тормоз   ← → Перестроение\n${transmissionHint}\nG Гараж   P Пауза   Esc Меню`, 16, 760);
     this.dashboard = new Dashboard(this, this.player);
     this.balanceText = this.add.text(width - 20, height - 20, '', {
       resolution: GAME_RENDER_SCALE,
@@ -207,12 +218,13 @@ export class OpenWorldScene extends Phaser.Scene {
       backgroundColor: '#0369a1', padding: { x: 12, y: 8 },
     }).setOrigin(1).setScrollFactor(0).setDepth(HUD_DEPTH)
       .setInteractive({ useHandCursor: true }).on('pointerdown', () => this.openGarageDialog());
-    this.raceMessage = this.add.text(width / 2, 130, '', {
+    this.raceMessage = new HintCard(this, width / 2, 146);
+
+    this.startText = this.add.text(width / 2, height / 2, 'СТАРТ', {
       resolution: GAME_RENDER_SCALE,
-      fontFamily: 'system-ui, sans-serif', fontSize: '22px', color: '#ffffff',
-      backgroundColor: '#0f172a', padding: { x: 12, y: 8 }, align: 'center',
-      wordWrap: { width: width - 80 },
-    }).setOrigin(0.5, 0).setScrollFactor(0).setDepth(HUD_DEPTH).setVisible(false);
+      fontFamily: 'system-ui, sans-serif', fontSize: '64px', fontStyle: 'bold',
+      color: '#facc15', stroke: '#0f172a', strokeThickness: 6,
+    }).setOrigin(0.5).setScrollFactor(0).setDepth(HUD_DEPTH).setVisible(false);
 
     const shade = this.add.rectangle(0, 0, width, height, 0x000000, 0.65).setOrigin(0);
     const pauseText = this.add.text(width / 2, height / 2, 'Пауза\nP — продолжить\nR — начать заново', {
@@ -299,7 +311,7 @@ export class OpenWorldScene extends Phaser.Scene {
       remaining -= seconds;
       nextShiftUp = nextShiftDown = false;
     } while (remaining > 0 && !this.wagerOverlay);
-    this.updateView();
+    this.updateView(delta / 1000);
     this.openRepairDialog();
   }
 
@@ -333,6 +345,12 @@ export class OpenWorldScene extends Phaser.Scene {
     const allowSpawning = !this.laneTutorial && !this.challengeTutorial && (this.race?.allowSpawning ?? true);
     const gas = this.cursors.up.isDown;
     const brake = this.cursors.down.isDown;
+    if (playerProgress.transmissionMode === 'automatic') {
+      // Автомат управляет только передачами; A/Z не вмешиваются в его работу.
+      shiftUp = !this.player.isEngineBroken && gas && !brake
+        && (this.player.currentGear === 'N' || this.player.shouldShiftUp);
+      shiftDown = !this.player.isEngineBroken && !shiftUp && this.player.shouldShiftDown;
+    }
     const laneUp = this.cursors.left.isDown;
     const laneDown = this.cursors.right.isDown;
     const previousGear = this.player.currentGear;
@@ -439,11 +457,13 @@ export class OpenWorldScene extends Phaser.Scene {
       this.workshopDeparture = 'exiting';
       this.player.setBoost(settings.accelerationMultiplier);
       this.player.startDriving(0);
+      this.departureFollow = { x: this.cameras.main.scrollX, y: this.cameras.main.scrollY };
       this.workshopTargetY = (GAME_VIEW_HEIGHT - LANE_SPACING * (ROAD_LANE_COUNT - 1)) / 2 + settings.drift.entryOffsetY;
     }
     const roadY = (GAME_VIEW_HEIGHT - LANE_SPACING * (ROAD_LANE_COUNT - 1)) / 2;
     const speedLimit = settings.speedKmh / KMH_PER_MPS * PIXELS_PER_METER;
     let remaining = seconds;
+    let finished = false;
     while (remaining > 0 && this.workshopDeparture === 'exiting') {
       const step = Math.min(remaining, settings.stepSeconds);
       const previousX = this.player.body.x;
@@ -461,13 +481,20 @@ export class OpenWorldScene extends Phaser.Scene {
         this.player.body.setAngle(0);
         this.workshopVelocity = { x: this.player.currentSpeed * OPEN_WORLD_MOVEMENT_SCALE, y: 0 };
         this.workshopYawRate = 0;
-        this.workshopDeparture = 'driving';
         this.player.setBoost();
+        finished = true;
+        break;
       }
     }
     this.drawDriftSmoke();
     this.player.updateExhaust(seconds - remaining);
     this.updateCamera(seconds - remaining);
+    if (finished) {
+      this.workshopDeparture = 'driving';
+      this.tripStartElapsed = 0;
+      this.tripStartZoom = this.cameraZoom;
+      this.startText?.setAlpha(1).setVisible(true);
+    }
     return remaining;
   }
 
@@ -501,6 +528,10 @@ export class OpenWorldScene extends Phaser.Scene {
     body.x += this.workshopVelocity.x * seconds;
     body.y += this.workshopVelocity.y * seconds;
     this.updateDriftSmoke(seconds, Math.abs(Math.sin(nextHeading - nextMotion)));
+    if (!this.departureShakeTriggered && body.angle < -WORKSHOP_CAMERA.counterHeadingDegrees && this.workshopVelocity.y > 0) {
+      this.departureShakeTriggered = true;
+      this.cameras.main.shake(WORKSHOP_CAMERA.shakeSeconds * 1000, WORKSHOP_CAMERA.shakeIntensity);
+    }
   }
 
   private isWorkshopStable(roadY: number): boolean {
@@ -1377,21 +1408,24 @@ export class OpenWorldScene extends Phaser.Scene {
 
   private updateCamera(seconds: number): void {
     const kmh = Math.abs(this.player.currentSpeed) / PIXELS_PER_METER * KMH_PER_MPS;
-    if (kmh === 0) {
-      this.cameraZoomTarget = 1;
-      this.cameraZoomRemaining = 0;
-    } else if (seconds > 0) {
-      this.cameraZoomRemaining -= seconds;
-      if (this.cameraZoomRemaining <= 0) {
-        const settings = OPEN_WORLD_CAMERA_ZOOM;
-        this.cameraZoomTarget = Phaser.Math.FloatBetween(1 - settings.amplitude, 1 + settings.amplitude);
-        this.cameraZoomRemaining = Phaser.Math.FloatBetween(settings.minSeconds, settings.maxSeconds);
+    const cinematic = this.updateDepartureCamera(seconds);
+    if (!cinematic) {
+      if (kmh === 0) {
+        this.cameraZoomTarget = 1;
+        this.cameraZoomRemaining = 0;
+      } else if (seconds > 0) {
+        this.cameraZoomRemaining -= seconds;
+        if (this.cameraZoomRemaining <= 0) {
+          const settings = OPEN_WORLD_CAMERA_ZOOM;
+          this.cameraZoomTarget = Phaser.Math.FloatBetween(1 - settings.amplitude, 1 + settings.amplitude);
+          this.cameraZoomRemaining = Phaser.Math.FloatBetween(settings.minSeconds, settings.maxSeconds);
+        }
       }
+      this.cameraZoom += (this.cameraZoomTarget - this.cameraZoom)
+        * (1 - Math.exp(-OPEN_WORLD_CAMERA_ZOOM.response * seconds));
     }
-    this.cameraZoom += (this.cameraZoomTarget - this.cameraZoom)
-      * (1 - Math.exp(-OPEN_WORLD_CAMERA_ZOOM.response * seconds));
     this.cameras.main.setZoom(GAME_RENDER_SCALE * this.cameraZoom);
-    this.cameras.main.scrollY = GAME_VIEW_HEIGHT / 2 * (1 - 1 / this.cameraZoom);
+    const baseY = GAME_VIEW_HEIGHT / 2 * (1 - 1 / this.cameraZoom);
     this.hud?.setScale(1 / this.cameraZoom);
     const framingBlend = 1 - Math.exp(-OPEN_WORLD_CAMERA_RESPONSE * seconds);
     this.cameraOffsetX += (this.getCameraOffset(kmh) - this.cameraOffsetX) * framingBlend;
@@ -1411,8 +1445,62 @@ export class OpenWorldScene extends Phaser.Scene {
     this.cameraTime += seconds;
     const drift = Math.sin(this.cameraTime * Math.PI * 2 * OPEN_WORLD_CAMERA_DRIFT_FREQUENCY)
       * OPEN_WORLD_CAMERA_DRIFT_AMPLITUDE * this.cameraDriftStrength * motionStrength;
-    this.cameras.main.scrollX = this.player.body.x - this.viewWidth / 2
-      + this.cameraOffsetX + drift + this.updateCameraShift(seconds);
+    const shift = this.updateCameraShift(seconds);
+    const baseX = this.player.body.x - this.viewWidth / 2 + this.cameraOffsetX + (cinematic ? 0 : drift + shift);
+    if (cinematic) {
+      const settings = WORKSHOP_CAMERA;
+      const follow = 1 - Math.exp(-settings.followResponse * seconds);
+      const maximumY = Math.max(0, GAME_VIEW_HEIGHT - GAME_VIEW_HEIGHT / this.cameraZoom);
+      const targetX = this.player.body.x - this.viewWidth * settings.playerScreenXRatio
+        - this.workshopVelocity.x * settings.followLagSeconds;
+      const targetY = Phaser.Math.Clamp(this.player.body.y - GAME_VIEW_HEIGHT / this.cameraZoom * settings.playerScreenYRatio
+        - this.workshopVelocity.y * settings.followLagSeconds, 0, maximumY);
+      if (this.workshopDeparture === 'waiting') {
+        this.departureFollow = { x: targetX, y: targetY };
+      } else {
+        this.departureFollow.x += (targetX - this.departureFollow.x) * follow;
+        this.departureFollow.y += (targetY - this.departureFollow.y) * follow;
+      }
+      this.cameras.main.scrollX = baseX + (this.departureFollow.x - baseX) * this.departureCameraStrength;
+      this.cameras.main.scrollY = Phaser.Math.Clamp(baseY + (this.departureFollow.y - baseY) * this.departureCameraStrength, 0, maximumY);
+    } else {
+      this.cameras.main.scrollX = baseX;
+      this.cameras.main.scrollY = baseY;
+    }
+  }
+
+  private updateDepartureCamera(seconds: number): boolean {
+    const settings = WORKSHOP_CAMERA;
+    const smooth = (value: number): number => {
+      const progress = Phaser.Math.Clamp(value, 0, 1);
+      return progress ** 2 * (3 - 2 * progress);
+    };
+    if (this.workshopDeparture === 'waiting' || this.workshopDeparture === 'exiting') {
+      this.departureCameraStrength = 1;
+      this.cameraZoom = settings.departureZoom;
+    } else if (this.tripStartElapsed !== null) {
+      this.tripStartElapsed += seconds;
+      const elapsed = this.tripStartElapsed;
+      if (elapsed < settings.startPunchSeconds) {
+        this.cameraZoom = this.tripStartZoom + (settings.startZoom - this.tripStartZoom) * smooth(elapsed / settings.startPunchSeconds);
+        this.departureCameraStrength = 1;
+      } else {
+        const progress = smooth((elapsed - settings.startPunchSeconds) / settings.returnSeconds);
+        this.cameraZoom = settings.startZoom + (1 - settings.startZoom) * progress;
+        this.departureCameraStrength = 1 - progress;
+      }
+      this.startText?.setAlpha(Phaser.Math.Clamp((settings.startTextSeconds - elapsed) / settings.startTextFadeSeconds, 0, 1))
+        .setVisible(elapsed < settings.startTextSeconds);
+      if (elapsed >= settings.startPunchSeconds + settings.returnSeconds) {
+        this.tripStartElapsed = null;
+        this.cameraZoom = this.cameraZoomTarget = 1;
+      }
+    } else {
+      this.departureCameraStrength = 0;
+      return false;
+    }
+    this.cameraZoomRemaining = 0;
+    return true;
   }
 
   private getCameraOffset(kmh: number): number {
@@ -1495,7 +1583,7 @@ export class OpenWorldScene extends Phaser.Scene {
     this.traffic.forEach(car => draw(car.state, TRAFFIC_HITBOX_COLOR));
   }
 
-  private updateView(): void {
+  private updateView(seconds = 0): void {
     const tutorialMessage = this.launchTutorial === 'rev'
       ? 'Зажми ↑, чтобы поднять обороты.'
       : this.launchTutorial === 'firstGear'
@@ -1516,8 +1604,7 @@ export class OpenWorldScene extends Phaser.Scene {
       ? (this.player.currentSpeed === 0 ? 'Машина сломана. Нужен ремонт. Esc — меню' : 'Двигатель повреждён. Машина останавливается')
       : this.player.hasCollisionDamage
         ? `Повреждение: максимум ${Math.round(maximumKmh)} км/ч, переключения замедлены` : '';
-    const departureMessage = this.workshopDeparture === 'waiting' ? 'Нажми ↑, чтобы выехать.'
-      : this.workshopDeparture === 'exiting' ? 'Выезжаем на дорогу…' : '';
+    const departureMessage = this.workshopDeparture === 'waiting' ? 'Нажми ↑, чтобы выехать.' : '';
     const message = this.player.isEngineBroken ? damageMessage
       : [departureMessage, tutorialMessage, this.race?.message, this.rewardNoticeRemaining > 0
         ? `Награда: +${this.rewardNoticeRubles} ₽.\nДеньги нужны для покупки машин и ремонта.` : '',
@@ -1550,6 +1637,8 @@ export class OpenWorldScene extends Phaser.Scene {
     this.dashboard.setRpmHighlighted(this.launchTutorial !== 'done');
     this.controlsHint?.setVisible(this.workshopDeparture === 'driving' && this.launchTutorial === 'done'
       && !this.laneTutorial && !this.challengeTutorial && !this.crashTutorial);
+    this.controlsHint?.update(seconds);
+    this.raceMessage.update(seconds);
     this.drawChallengeZone();
     this.drawHitboxes();
   }
