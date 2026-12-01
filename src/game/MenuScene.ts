@@ -13,6 +13,7 @@ const CAR_BAY = { x: 627, y: 372, width: 520, height: 218 };
 const CAR_LIST = { x: 48, y: 174, width: 218, height: 462, cardHeight: 135, gap: 16 };
 const COLOR = { panel: 0x08121c, border: 0x283e4e, button: 0x152534, accent: 0xff9959, yellow: 0xffd275 };
 const TEXT = { white: '#eef4fb', muted: '#96a9bb', teal: '#59dbcb', yellow: '#ffd275' };
+const BALANCE_ANIMATION_MS = 1200;
 
 export class MenuScene extends Phaser.Scene {
   private viewedCar: PlayerCarId = 'starter-nissan';
@@ -22,6 +23,7 @@ export class MenuScene extends Phaser.Scene {
   private listCamera?: Phaser.Cameras.Scene2D.Camera;
   private scrollThumb?: Phaser.GameObjects.Graphics;
   private scrollThumbHeight = 0;
+  private balanceTween?: Phaser.Tweens.Tween;
   constructor() {
     super('MenuScene');
   }
@@ -31,7 +33,7 @@ export class MenuScene extends Phaser.Scene {
     preloadCars(this, CAR_IDS);
   }
 
-  create(): void {
+  create(data: { tripStartMoney?: number } = {}): void {
     this.cameras.main.setOrigin(0, 0).setZoom(GAME_RENDER_SCALE);
     this.viewedCar = playerProgress.selectedCar;
     this.repairDialog = null;
@@ -41,8 +43,10 @@ export class MenuScene extends Phaser.Scene {
       this.closeRepairDialog();
       this.input.off('wheel', this.scrollCars, this);
       this.listCamera = undefined;
+      this.balanceTween?.stop();
+      this.balanceTween = undefined;
     });
-    this.drawGarage();
+    this.drawGarage(data.tripStartMoney);
   }
 
   private text(x: number, y: number, value: string, size = 16, color: string = TEXT.white): Phaser.GameObjects.Text {
@@ -81,7 +85,9 @@ export class MenuScene extends Phaser.Scene {
     createCarSprite(this, x, y, id).setDisplaySize(size.width * scale, size.height * scale).setDepth(0);
   }
 
-  private drawGarage(): void {
+  private drawGarage(moneyFrom = playerProgress.money): void {
+    this.balanceTween?.stop();
+    this.balanceTween = undefined;
     if (this.listCamera) this.cameras.remove(this.listCamera);
     this.children.removeAll(true);
     const id = this.viewedCar;
@@ -94,7 +100,15 @@ export class MenuScene extends Phaser.Scene {
     this.text(36, 78, 'МАШИНЫ / УЛУЧШЕНИЯ / РАСКРАСКИ', 12, TEXT.muted);
     this.panel(1000, 28, 248, 62);
     this.text(1020, 36, 'БАЛАНС', 11, TEXT.muted);
-    this.text(1020, 52, `${playerProgress.money.toLocaleString('ru-RU')} ₽`, 25, TEXT.yellow);
+    const money = playerProgress.money;
+    const from = Math.max(0, Math.min(moneyFrom, money));
+    const balanceText = this.text(1020, 52, `${from.toLocaleString('ru-RU')} ₽`, 25, TEXT.yellow);
+    if (from < money) {
+      this.balanceTween = this.tweens.addCounter({
+        from, to: money, duration: BALANCE_ANIMATION_MS, ease: 'Cubic.easeOut',
+        onUpdate: tween => balanceText.setText(`${Math.round(tween.getValue() ?? money).toLocaleString('ru-RU')} ₽`),
+      });
+    }
     this.panel(32, 118, 250, 538);
     this.text(51, 139, 'АВТОМОБИЛИ', 13, TEXT.muted);
     const firstCard = this.children.list.length;

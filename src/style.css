@@ -147,15 +147,6 @@ canvas {
   margin-top: auto;
 }
 
-.garage-car-actions {
-  flex-direction: column;
-  gap: 8px;
-}
-
-.garage-dialog .starter-cars {
-  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
-}
-
 .wager-actions button:disabled {
   opacity: 0.45;
   cursor: default;

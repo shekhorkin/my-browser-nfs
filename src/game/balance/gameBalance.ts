@@ -81,6 +81,23 @@ export const ROAD_ASPHALT_BOTTOM = 628;
 export const ROAD_LANE_COUNT = 3;
 // Скорость перемещения по миру относительно показаний приборов и расчёта двигателя.
 export const OPEN_WORLD_MOVEMENT_SCALE = 3.5;
+// Монеты заданий: размеры и зазоры — мировые пиксели, интервалы — секунды.
+export const MISSION_COINS = {
+  diameter: 52,
+  pickupRadiusRatio: 0.4,
+  firstSpawnSeconds: 3,
+  spawnMinSeconds: 5,
+  spawnMaxSeconds: 8,
+  retrySeconds: 0.5,
+  screenMargin: 80,
+  trafficClearance: 160,
+  noticeSeconds: 2.5,
+  flashSeconds: 0.25,
+  flashGrowth: 0.8,
+  flashColor: 0xd9fff7,
+  depth: 1,
+  flashDepth: 4,
+} as const;
 // Старт на площадке: X — доля ширины участка, Y — доля верхней части фона.
 // Длина выезда — мировые пиксели, скорость — км/ч, шаг движения — секунды.
 export const WORKSHOP_DEPARTURE = {

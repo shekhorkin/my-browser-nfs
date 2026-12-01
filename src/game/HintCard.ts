@@ -33,10 +33,12 @@ export class HintCard {
   private value = '';
   private opacity = 0;
   private shown = false;
+  private readonly hitArea = { x: 0, y: 0, width: 0, height: 0 };
 
   constructor(
     private readonly scene: Phaser.Scene, x: number, y: number, text = '',
-    private readonly fontSize = 20, private readonly maxWidth = 860
+    private readonly fontSize = 20, private readonly maxWidth = 860,
+    private readonly alignment: 'center' | 'right' = 'center'
   ) {
     this.background = scene.add.graphics();
     this.content = scene.add.container(0, 0);
@@ -47,6 +49,15 @@ export class HintCard {
 
   get text(): string { return this.value; }
   get visible(): boolean { return this.body.visible; }
+
+  onHover(callback: (hovered: boolean) => void): this {
+    this.body.setInteractive({
+      hitArea: this.hitArea,
+      hitAreaCallback: (area: typeof this.hitArea, x: number, y: number) =>
+        x >= area.x && x <= area.x + area.width && y >= area.y && y <= area.y + area.height,
+    }).on('pointerover', () => callback(true)).on('pointerout', () => callback(false));
+    return this;
+  }
 
   setText(value: string): this {
     if (value === this.value) return this;
@@ -109,13 +120,16 @@ export class HintCard {
     const keyHeight = this.fontSize + 10;
     const width = Math.max(...lines.map(line => line.width)) + STYLE.paddingX * 2;
     const height = lines.length * (keyHeight + STYLE.rowGap) - STYLE.rowGap + STYLE.paddingY * 2;
+    const center = this.alignment === 'right' ? -width / 2 : 0;
+    const left = center - width / 2;
+    Object.assign(this.hitArea, { x: left, y: 0, width, height });
     const graphics = this.background;
-    graphics.fillStyle(0x000000, 0.22).fillRoundedRect(-width / 2, 4, width, height, STYLE.radius);
-    graphics.fillStyle(STYLE.background, STYLE.backgroundAlpha).fillRoundedRect(-width / 2, 0, width, height, STYLE.radius);
-    graphics.lineStyle(4, STYLE.border, 0.06).strokeRoundedRect(-width / 2, 0, width, height, STYLE.radius);
-    graphics.lineStyle(1, STYLE.border, 0.65).strokeRoundedRect(-width / 2, 0, width, height, STYLE.radius);
+    graphics.fillStyle(0x000000, 0.22).fillRoundedRect(left, 4, width, height, STYLE.radius);
+    graphics.fillStyle(STYLE.background, STYLE.backgroundAlpha).fillRoundedRect(left, 0, width, height, STYLE.radius);
+    graphics.lineStyle(4, STYLE.border, 0.06).strokeRoundedRect(left, 0, width, height, STYLE.radius);
+    graphics.lineStyle(1, STYLE.border, 0.65).strokeRoundedRect(left, 0, width, height, STYLE.radius);
     lines.forEach((line, index) => {
-      let x = -line.width / 2;
+      let x = center - line.width / 2;
       const y = STYLE.paddingY + index * (keyHeight + STYLE.rowGap);
       for (const word of line.words) {
         x += word.gap;

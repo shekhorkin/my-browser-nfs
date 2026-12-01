@@ -5,15 +5,16 @@ import { HintCard } from './HintCard';
 import { Brakes } from './Brakes';
 import { TrafficCar, type TrafficPlayerState } from './TrafficCar';
 import { LaneChange } from './LaneChange';
-import { playerProgress, selectStarterCar, repairSelectedCar, repairCar, selectOwnedCar } from './playerProgress';
-import { PLAYER_CARS, STARTER_CAR_IDS, type PlayerCarId } from './balance/playerCarBalance';
+import { isMissionCoinCollected } from './missionCoinPickup';
+import { playerProgress, selectStarterCar, repairSelectedCar } from './playerProgress';
+import { PLAYER_CARS, STARTER_CAR_IDS } from './balance/playerCarBalance';
 import { OpenWorldRace, getCarFrontX, isRaceAlignmentReady } from './OpenWorldRace';
 import { getRearEndPositionLimit, getRearEndImpact, isRearEndContact, getRearEndCorners } from './rearEndCollision';
 import { preloadCars, TRAFFIC_SPRITES, getCarSize, setCarSprite, RARE_TRUCK_SPRITE } from './carSprites';
 import {
   GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE,
   LANE_SPACING, ROAD_ASPHALT_TOP, ROAD_ASPHALT_BOTTOM, REAR_END_IMPACT,
-  ROAD_LANE_COUNT, OPEN_WORLD_MOVEMENT_SCALE, OPEN_WORLD_ROAD_BUFFER_TILES, WORKSHOP_DEPARTURE, WORKSHOP_CAMERA,
+  ROAD_LANE_COUNT, OPEN_WORLD_MOVEMENT_SCALE, OPEN_WORLD_ROAD_BUFFER_TILES, WORKSHOP_DEPARTURE, WORKSHOP_CAMERA, MISSION_COINS,
   OPEN_WORLD_DOUBLE_LANE_CHANGE_HOLD_SECONDS,
   OPEN_WORLD_LAUNCH_TUTORIAL, OPEN_WORLD_LANE_TUTORIAL, OPEN_WORLD_CHALLENGE_TUTORIAL,
   OPEN_WORLD_RACE_CHALLENGE_DISTANCE, OPEN_WORLD_RACE_CHALLENGE_SECONDS, OPEN_WORLD_RACE_REWARD_RUBLES,
@@ -30,9 +31,18 @@ import {
 } from './balance/gameBalance';
 import roadUrl from '../assets/racing-road-night-city-preview.png';
 import workshopRoadUrl from '../assets/racing-road-workshop-apron.png';
+import rivalCoinUrl from '../assets/mission-rival-coin.png';
+import timedCoinUrl from '../assets/mission-timed-coin.png';
+import speedCoinUrl from '../assets/mission-speed-coin.png';
 
 const WORKSHOP_TILE_INDEX = 0;
 const ROAD_FRAMES = ['upper', 'asphalt', 'lower'] as const;
+const TRIP_STATS_NOTICE = { intervalSeconds: 60, displaySeconds: 5, fadeSeconds: 0.35 } as const;
+const MISSION_COIN_TYPES = [
+  { texture: 'mission-rival-coin', url: rivalCoinUrl, message: 'Монета: гонка с соперником.' },
+  { texture: 'mission-timed-coin', url: timedCoinUrl, message: 'Монета: расстояние на время.' },
+  { texture: 'mission-speed-coin', url: speedCoinUrl, message: 'Монета: удержание скорости.' },
+] as const;
 
 // Временная визуализация границ, используемых проверкой столкновений.
 const DEBUG_HITBOXES = false;
@@ -57,9 +67,24 @@ export class OpenWorldScene extends Phaser.Scene {
   private garageKey!: Phaser.Input.Keyboard.Key;
   private dashboard!: Dashboard;
   private controlsHint?: HintCard;
+  private hintsButton?: Phaser.GameObjects.Container;
+  private hintsButtonLabel?: Phaser.GameObjects.Text;
+  private hintsPinned = false;
+  private hintsHovered = false;
   private balanceText?: Phaser.GameObjects.Text;
+  private tripStatsPanel?: Phaser.GameObjects.Container;
+  private tripStatsText?: Phaser.GameObjects.Text;
+  private tripSeconds = 0;
+  private tripDistanceMeters = 0;
+  private tripStartMoney = 0;
+  private missionCoin: { image: Phaser.GameObjects.Image; lane: number; type: typeof MISSION_COIN_TYPES[number] } | null = null;
+  private coinSpawnRemaining: number = MISSION_COINS.firstSpawnSeconds;
+  private nextCoinType = 0;
+  private coinNotice = '';
+  private coinNoticeRemaining = 0;
+  private coinFlash: { image: Phaser.GameObjects.Image; elapsed: number } | null = null;
   private recoveryGoalText?: Phaser.GameObjects.Text;
-  private garageButton?: Phaser.GameObjects.Text;
+  private garageButton?: Phaser.GameObjects.Container;
   private freeDriveHintRemaining = 0;
   private rewardNoticeRemaining = 0;
   private rewardNoticeRubles = 0;
@@ -132,6 +157,9 @@ export class OpenWorldScene extends Phaser.Scene {
     preloadCars(this);
     if (!this.textures.exists('road')) this.load.image('road', roadUrl);
     if (!this.textures.exists('workshop-road')) this.load.image('workshop-road', workshopRoadUrl);
+    MISSION_COIN_TYPES.forEach(type => {
+      if (!this.textures.exists(type.texture)) this.load.image(type.texture, type.url);
+    });
     Dashboard.preload(this);
   }
 
@@ -140,6 +168,12 @@ export class OpenWorldScene extends Phaser.Scene {
     const height = GAME_VIEW_HEIGHT;
     this.cameras.main.setOrigin(0, 0).setZoom(GAME_RENDER_SCALE);
     this.isPaused = false;
+    this.tripSeconds = 0;
+    this.tripDistanceMeters = 0;
+    this.tripStartMoney = playerProgress.money;
+    this.clearMissionCoins();
+    this.nextCoinType = Phaser.Math.Between(0, MISSION_COIN_TYPES.length - 1);
+    this.hintsPinned = this.hintsHovered = false;
     this.rewardNoticeRemaining = 0;
     this.rewardNoticeRubles = 0;
     this.rewardedRace = null;
@@ -173,6 +207,7 @@ export class OpenWorldScene extends Phaser.Scene {
     this.opponentReturn = null;
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.closeWagerDialog, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.clearCollisionEffects, this);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.clearMissionCoins, this);
     this.laneHoldDirection = null;
     this.laneHoldSeconds = 0;
     this.cameras.main.setScroll(0, 0);
@@ -197,27 +232,75 @@ export class OpenWorldScene extends Phaser.Scene {
     this.cameraShift = null;
 
     const hudStart = this.children.list.length;
+    const tripBackground = this.add.graphics()
+      .fillStyle(0x08121c, 0.9).fillRoundedRect(0, 0, 208, 92, 12)
+      .lineStyle(1, 0x59dbcb, 0.65).strokeRoundedRect(0, 0, 208, 92, 12);
+    const tripTitle = this.add.text(16, 10, 'ПОЕЗДКА', {
+      resolution: GAME_RENDER_SCALE,
+      fontFamily: 'system-ui, sans-serif', fontSize: '11px', color: '#59dbcb',
+    });
+    this.tripStatsText = this.add.text(16, 30, '', {
+      resolution: GAME_RENDER_SCALE,
+      fontFamily: 'system-ui, sans-serif', fontSize: '18px', color: '#eef4fb', lineSpacing: 4,
+    });
+    this.tripStatsPanel = this.add.container(20, 20, [tripBackground, tripTitle, this.tripStatsText])
+      .setScrollFactor(0).setDepth(HUD_DEPTH).setVisible(false);
     const transmissionHint = playerProgress.transmissionMode === 'automatic'
       ? 'Автоматическая коробка   R Заново' : 'A Передача выше   Z Передача ниже   R Заново';
-    this.controlsHint = new HintCard(this, width / 2, 20,
-      `↑ Газ   ↓ Тормоз   ← → Перестроение\n${transmissionHint}\nG Гараж   P Пауза   Esc Меню`, 16, 760);
+    this.controlsHint = new HintCard(this, width - 20, 70,
+      `↑ Газ   ↓ Тормоз   ← → Перестроение\n${transmissionHint}\nG Гараж   P Пауза   Esc Меню`, 16, 480, 'right')
+      .onHover(hovered => { this.hintsHovered = hovered; });
+    const hintButtonSize = 40;
+    const hintButtonBackground = this.add.graphics()
+      .fillStyle(0x08121c, 0.9).fillRoundedRect(0, 0, hintButtonSize, hintButtonSize, 12)
+      .lineStyle(1, 0x59dbcb, 0.65).strokeRoundedRect(0, 0, hintButtonSize, hintButtonSize, 12);
+    this.hintsButtonLabel = this.add.text(hintButtonSize / 2, hintButtonSize / 2, '!', {
+      resolution: GAME_RENDER_SCALE,
+      fontFamily: 'system-ui, sans-serif', fontSize: '24px', fontStyle: 'bold', color: '#59dbcb',
+    }).setOrigin(0.5);
+    this.hintsButton = this.add.container(width - 20 - hintButtonSize, 20, [hintButtonBackground, this.hintsButtonLabel])
+      .setScrollFactor(0).setDepth(HUD_DEPTH)
+      .setInteractive({
+        useHandCursor: true,
+        hitArea: { width: hintButtonSize, height: hintButtonSize },
+        hitAreaCallback: (area: { width: number; height: number }, x: number, y: number) =>
+          x >= 0 && x <= area.width && y >= 0 && y <= area.height,
+      })
+      .on('pointerover', () => { this.hintsHovered = true; })
+      .on('pointerout', () => { this.hintsHovered = false; })
+      .on('pointerdown', () => {
+        if (this.isPaused || this.wagerOverlay) return;
+        this.hintsPinned = !this.hintsPinned;
+        this.hintsHovered = false;
+      });
     this.dashboard = new Dashboard(this, this.player);
     this.balanceText = this.add.text(width - 20, height - 20, '', {
       resolution: GAME_RENDER_SCALE,
       fontFamily: 'system-ui, sans-serif', fontSize: '20px', color: '#ffffff',
       backgroundColor: '#0f172a', padding: { x: 10, y: 6 },
     }).setOrigin(1).setScrollFactor(0).setDepth(HUD_DEPTH);
-    this.recoveryGoalText = this.add.text(20, height - 20, '', {
+    this.recoveryGoalText = this.add.text(20, height - 76, '', {
       resolution: GAME_RENDER_SCALE,
       fontFamily: 'system-ui, sans-serif', fontSize: '16px', color: '#facc15',
       backgroundColor: '#0f172a', padding: { x: 10, y: 6 }, wordWrap: { width: 240 },
     }).setOrigin(0, 1).setScrollFactor(0).setDepth(HUD_DEPTH);
-    this.garageButton = this.add.text(width - 20, height - 76, 'Гараж [G]', {
+    const garageButtonWidth = 148;
+    const garageButtonHeight = 40;
+    const garageBackground = this.add.graphics()
+      .fillStyle(0x08121c, 0.9).fillRoundedRect(0, 0, garageButtonWidth, garageButtonHeight, 12)
+      .lineStyle(1, 0x59dbcb, 0.65).strokeRoundedRect(0, 0, garageButtonWidth, garageButtonHeight, 12);
+    const garageLabel = this.add.text(garageButtonWidth / 2, garageButtonHeight / 2, 'G — Гараж', {
       resolution: GAME_RENDER_SCALE,
-      fontFamily: 'system-ui, sans-serif', fontSize: '18px', color: '#ffffff',
-      backgroundColor: '#0369a1', padding: { x: 12, y: 8 },
-    }).setOrigin(1).setScrollFactor(0).setDepth(HUD_DEPTH)
-      .setInteractive({ useHandCursor: true }).on('pointerdown', () => this.openGarageDialog());
+      fontFamily: 'system-ui, sans-serif', fontSize: '16px', fontStyle: 'bold', color: '#59dbcb',
+    }).setOrigin(0.5);
+    this.garageButton = this.add.container(20, height - 20 - garageButtonHeight, [garageBackground, garageLabel])
+      .setScrollFactor(0).setDepth(HUD_DEPTH)
+      .setInteractive({
+        useHandCursor: true,
+        hitArea: { width: garageButtonWidth, height: garageButtonHeight },
+        hitAreaCallback: (area: { width: number; height: number }, x: number, y: number) =>
+          x >= 0 && x <= area.width && y >= 0 && y <= area.height,
+      }).on('pointerdown', () => this.returnToGarage());
     this.raceMessage = new HintCard(this, width / 2, 146);
 
     this.startText = this.add.text(width / 2, height / 2, 'СТАРТ', {
@@ -271,12 +354,12 @@ export class OpenWorldScene extends Phaser.Scene {
       if (menuPressed) {
         const resultDialog = this.repairDialogOpen || this.isTutorialRace && this.race?.phase === 'finished';
         this.closeWagerDialog();
-        if (resultDialog) this.scene.start('MenuScene');
+        if (resultDialog) this.scene.start('MenuScene', { tripStartMoney: this.tripStartMoney });
       }
       return;
     }
     if (menuPressed) {
-      this.scene.start('MenuScene');
+      this.scene.start('MenuScene', { tripStartMoney: this.tripStartMoney });
       return;
     }
     if (restartPressed) {
@@ -289,10 +372,7 @@ export class OpenWorldScene extends Phaser.Scene {
       if (this.isPaused) this.cameras.main.shakeEffect.reset();
     }
     if (this.isPaused || pausePressed) return;
-    if (garagePressed) {
-      this.openGarageDialog();
-      if (this.wagerOverlay) return;
-    }
+    if (garagePressed && this.returnToGarage()) return;
 
     if (markerLightsPressed && this.workshopDeparture === 'driving' && this.challengeTutorial
       && this.launchTutorial === 'done' && !this.laneTutorial && !this.crashTutorial) {
@@ -339,6 +419,7 @@ export class OpenWorldScene extends Phaser.Scene {
     this.launchTutorialSuccessRemaining = Math.max(0, this.launchTutorialSuccessRemaining - seconds);
     this.rewardNoticeRemaining = Math.max(0, this.rewardNoticeRemaining - seconds);
     this.freeDriveHintRemaining = Math.max(0, this.freeDriveHintRemaining - seconds);
+    const startAnimationWasActive = this.tripStartElapsed !== null;
     this.updateCollisionShakes(seconds);
     this.updateDriftSmoke(seconds);
     this.drawDriftSmoke();
@@ -401,6 +482,10 @@ export class OpenWorldScene extends Phaser.Scene {
       if (car.body !== previousBody) trafficStates[index] = car.state;
     });
     if (this.resolveRearEndContacts(trafficPlayer, trafficBefore)) this.updateCamera(0);
+    this.tripSeconds += seconds;
+    // Учитываем продвижение после ограничения столкновением; масштаб движения не ускоряет одометр.
+    this.tripDistanceMeters += Math.max(0, this.player.body.x - trafficPlayer.x)
+      / (PIXELS_PER_METER * OPEN_WORLD_MOVEMENT_SCALE);
     this.player.updateMarkerLights(seconds);
     this.player.updateExhaust(seconds);
     this.player.updateEngineSmoke(seconds);
@@ -444,6 +529,68 @@ export class OpenWorldScene extends Phaser.Scene {
     this.updateLaneTutorial();
     if (allowSpawning) this.updateTrafficSpawning(seconds);
     if (!wasLaneTutorial && this.challengeTutorial) this.updateChallenge(seconds);
+    if (!startAnimationWasActive) this.updateMissionCoins(seconds, trafficPlayer);
+  }
+
+  private updateMissionCoins(seconds: number, playerBefore: TrafficPlayerState): void {
+    if (this.workshopDeparture !== 'driving' || this.tripStartElapsed !== null
+      || this.launchTutorial !== 'done' || this.laneTutorial || this.challengeTutorial || this.crashTutorial || this.race) return;
+    this.coinNoticeRemaining = Math.max(0, this.coinNoticeRemaining - seconds);
+    if (this.coinFlash) {
+      this.coinFlash.elapsed += seconds;
+      const progress = Math.min(1, this.coinFlash.elapsed / MISSION_COINS.flashSeconds);
+      const size = MISSION_COINS.diameter * (1 + progress * MISSION_COINS.flashGrowth);
+      this.coinFlash.image.setDisplaySize(size, size).setAlpha(1 - progress);
+      if (progress === 1) {
+        this.coinFlash.image.destroy();
+        this.coinFlash = null;
+      }
+    }
+    if (this.player.isEngineBroken) return;
+    if (this.missionCoin) {
+      const coin = this.missionCoin;
+      if (isMissionCoinCollected(playerBefore, this.getPlayerTrafficState(), coin.image,
+        MISSION_COINS.diameter * MISSION_COINS.pickupRadiusRatio)) {
+        this.coinNotice = coin.type.message;
+        this.coinNoticeRemaining = MISSION_COINS.noticeSeconds;
+        this.coinFlash = {
+          image: coin.image.setTint(MISSION_COINS.flashColor).setTintMode(Phaser.TintModes.FILL)
+            .setDepth(MISSION_COINS.flashDepth), elapsed: 0,
+        };
+      } else if (coin.image.x + MISSION_COINS.diameter / 2 >= this.cameras.main.scrollX) {
+        return;
+      } else {
+        coin.image.destroy();
+      }
+      this.missionCoin = null;
+      this.coinSpawnRemaining = Phaser.Math.FloatBetween(MISSION_COINS.spawnMinSeconds, MISSION_COINS.spawnMaxSeconds);
+      return;
+    }
+    if (this.player.currentSpeed <= 0) return;
+    this.coinSpawnRemaining = Math.max(0, this.coinSpawnRemaining - seconds);
+    if (this.coinSpawnRemaining > 0) return;
+    this.coinSpawnRemaining = MISSION_COINS.retrySeconds;
+    const x = this.cameras.main.scrollX + this.viewWidth + MISSION_COINS.screenMargin + MISSION_COINS.diameter / 2;
+    const firstLane = Phaser.Math.Between(0, ROAD_LANE_COUNT - 1);
+    const lane = Array.from({ length: ROAD_LANE_COUNT }, (_, index) => (firstLane + index) % ROAD_LANE_COUNT)
+      .find(candidate => this.traffic.every(car => !car.state.occupiedLanes.includes(candidate)
+        || Math.abs(car.body.x - x) > car.body.displayWidth / 2 + MISSION_COINS.diameter / 2 + MISSION_COINS.trafficClearance));
+    if (lane === undefined) return;
+    const y = GAME_VIEW_HEIGHT / 2 + (lane - (ROAD_LANE_COUNT - 1) / 2) * LANE_SPACING;
+    const type = MISSION_COIN_TYPES[this.nextCoinType];
+    const image = this.add.image(x, y, type.texture)
+      .setDisplaySize(MISSION_COINS.diameter, MISSION_COINS.diameter).setDepth(MISSION_COINS.depth);
+    this.missionCoin = { image, lane, type };
+    this.nextCoinType = (this.nextCoinType + 1) % MISSION_COIN_TYPES.length;
+  }
+
+  private clearMissionCoins(): void {
+    this.missionCoin?.image.destroy();
+    this.coinFlash?.image.destroy();
+    this.missionCoin = this.coinFlash = null;
+    this.coinSpawnRemaining = MISSION_COINS.firstSpawnSeconds;
+    this.coinNotice = '';
+    this.coinNoticeRemaining = 0;
   }
 
   private updateWorkshopDeparture(seconds: number): number {
@@ -1275,7 +1422,7 @@ export class OpenWorldScene extends Phaser.Scene {
         if (this.wagerOverlay !== dialog || playerProgress.selectedCar !== brokenId) return;
         if (index === STARTER_CAR_IDS.length + 1) {
           this.closeWagerDialog();
-          this.openGarageDialog();
+          this.scene.start('MenuScene', { tripStartMoney: this.tripStartMoney });
           return;
         }
         if (index === STARTER_CAR_IDS.length + 2) {
@@ -1302,57 +1449,23 @@ export class OpenWorldScene extends Phaser.Scene {
       && (!this.race || this.race.phase === 'finished');
   }
 
-  private openGarageDialog(): void {
-    if (!this.canOpenGarage()) return;
-    const ids = Object.keys(playerProgress.ownedCars) as PlayerCarId[];
-    const dialog = document.createElement('dialog');
-    dialog.className = 'wager-dialog repair-dialog garage-dialog';
-    dialog.setAttribute('aria-labelledby', 'garage-title');
-    dialog.innerHTML = `
-      <h2 id="garage-title">Гараж</h2>
-      <p class="wager-stake">Баланс: ${playerProgress.money.toLocaleString('ru-RU')} ₽</p>
-      <p>Ремонт — ${CAR_REPAIR_PRICE_RUBLES} ₽. Восстанови машину и выезжай на ней в открытый мир.</p>
-      <div class="starter-cars">
-        ${ids.map(id => {
-          const car = PLAYER_CARS[id];
-          const condition = playerProgress.ownedCars[id];
-          const current = id === playerProgress.selectedCar;
-          const status = condition === 'broken' ? 'Сломана' : condition === 'damaged' ? 'Повреждена' : 'Исправна';
-          const unavailable = condition === 'healthy' || playerProgress.money < CAR_REPAIR_PRICE_RUBLES;
-          return `<article class="starter-car">
-            <h3>${car.name}</h3>
-            <img src="${car.image}" alt="${car.name}" width="240" height="120" draggable="false">
-            <p>${status}${current ? ' · Выбрана' : ''}</p>
-            ${id === playerProgress.recoveryCar ? '<p>Машина из обучения</p>' : ''}
-            <div class="garage-car-actions wager-actions">
-              <button type="button" ${current || condition === 'broken' ? 'disabled' : ''}>Выбрать</button>
-              <button type="button" ${unavailable ? 'disabled' : ''}>Починить и выехать — ${CAR_REPAIR_PRICE_RUBLES} ₽</button>
-            </div>
-          </article>`;
-        }).join('')}
-      </div>
-      <div class="wager-actions"><button type="button">Продолжить езду</button></div>
-      <p class="wager-hint">Esc — закрыть гараж</p>
-    `;
-    dialog.querySelectorAll('button').forEach((button, index) => {
-      button.addEventListener('click', () => {
-        if (this.wagerOverlay !== dialog) return;
-        if (index === ids.length * 2) {
-          this.closeWagerDialog();
-          return;
-        }
-        const id = ids[Math.floor(index / 2)];
-        const success = index % 2 === 0 ? selectOwnedCar(id) : repairCar(id) && selectOwnedCar(id);
-        this.closeWagerDialog();
-        if (success) this.scene.restart();
-        else this.openGarageDialog();
-      });
-    });
-    dialog.addEventListener('keydown', event => event.stopPropagation());
-    dialog.addEventListener('cancel', event => { event.preventDefault(); this.closeWagerDialog(); });
-    document.body.append(dialog);
-    this.wagerOverlay = dialog;
-    dialog.showModal();
+  private returnToGarage(): boolean {
+    if (!this.canFinishTrip()) return false;
+    this.scene.start('MenuScene', { tripStartMoney: this.tripStartMoney });
+    return true;
+  }
+
+  private canFinishTrip(): boolean {
+    return this.canOpenGarage() && this.workshopDeparture === 'driving' && this.tripStartElapsed === null;
+  }
+
+  private getTripSummary(): { time: string; distance: string } {
+    const elapsed = Math.floor(this.tripSeconds);
+    const minutes = String(Math.floor(elapsed / 60)).padStart(2, '0');
+    const seconds = String(elapsed % 60).padStart(2, '0');
+    const distance = this.tripDistanceMeters < 1000 ? `${Math.floor(this.tripDistanceMeters)} м`
+      : `${(this.tripDistanceMeters / 1000).toFixed(2).replace('.', ',')} км`;
+    return { time: `${minutes}:${seconds}`, distance };
   }
 
   private closeWagerDialog(): void {
@@ -1393,7 +1506,9 @@ export class OpenWorldScene extends Phaser.Scene {
     const vehicles = [this.getPlayerTrafficState(), ...this.traffic.map(car => car.state)];
     const firstLane = Phaser.Math.Between(0, ROAD_LANE_COUNT - 1);
     const lanes = Array.from({ length: ROAD_LANE_COUNT }, (_, index) => (firstLane + index) % ROAD_LANE_COUNT);
-    const lane = lanes.find(lane => vehicles.every(vehicle => !vehicle.occupiedLanes.includes(lane)
+    const lane = lanes.find(lane => (!this.missionCoin || this.missionCoin.lane !== lane
+      || Math.abs(this.missionCoin.image.x - x) > (MISSION_COINS.diameter + size.width) / 2 + MISSION_COINS.trafficClearance)
+      && vehicles.every(vehicle => !vehicle.occupiedLanes.includes(lane)
       || Math.abs(vehicle.x - x) > (vehicle.length + size.width) / 2 + CIVILIAN_TRAFFIC.spawnClearance));
     if (lane === undefined) return;
 
@@ -1608,8 +1723,19 @@ export class OpenWorldScene extends Phaser.Scene {
     const message = this.player.isEngineBroken ? damageMessage
       : [departureMessage, tutorialMessage, this.race?.message, this.rewardNoticeRemaining > 0
         ? `Награда: +${this.rewardNoticeRubles} ₽.\nДеньги нужны для покупки машин и ремонта.` : '',
-        damageMessage].filter(Boolean).join('\n');
+        this.coinNoticeRemaining > 0 ? this.coinNotice : '', damageMessage].filter(Boolean).join('\n');
     this.raceMessage.setText(message).setVisible(message.length > 0);
+    const notice = TRIP_STATS_NOTICE;
+    const noticeAge = this.tripSeconds % notice.intervalSeconds;
+    const showStats = this.workshopDeparture === 'driving' && this.tripSeconds >= notice.intervalSeconds
+      && noticeAge < notice.displaySeconds;
+    this.tripStatsPanel?.setVisible(showStats);
+    if (showStats) {
+      const opacity = Math.min(1, noticeAge / notice.fadeSeconds, (notice.displaySeconds - noticeAge) / notice.fadeSeconds);
+      this.tripStatsPanel?.setAlpha(opacity ** 2 * (3 - 2 * opacity));
+      const summary = this.getTripSummary();
+      this.tripStatsText?.setText(`Путь: ${summary.distance}\nВремя: ${summary.time}`);
+    }
     this.balanceText?.setText(`Баланс: ${playerProgress.money.toLocaleString('ru-RU')} ₽`);
     const balanceColor = this.rewardNoticeRemaining > 0 ? '#22c55e' : '#ffffff';
     if (this.balanceText && this.balanceText.style.color !== balanceColor) this.balanceText.setColor(balanceColor);
@@ -1621,7 +1747,7 @@ export class OpenWorldScene extends Phaser.Scene {
         : `Цель: восстановить ${PLAYER_CARS[recoveryId].name}\nНакопи ${CAR_REPAIR_PRICE_RUBLES} ₽: сейчас ${playerProgress.money.toLocaleString('ru-RU')} ₽\nG — гараж`
       : '';
     this.recoveryGoalText?.setText(goal).setVisible(goal.length > 0);
-    this.garageButton?.setVisible(this.canOpenGarage());
+    this.garageButton?.setVisible(this.canFinishTrip());
     const camera = this.cameras.main;
     // Переиспользуем одни и те же участки дороги в обоих направлениях.
     const firstTile = Math.floor(camera.scrollX / this.tileWidth) - 1;
@@ -1635,8 +1761,12 @@ export class OpenWorldScene extends Phaser.Scene {
     });
     this.dashboard.update();
     this.dashboard.setRpmHighlighted(this.launchTutorial !== 'done');
-    this.controlsHint?.setVisible(this.workshopDeparture === 'driving' && this.launchTutorial === 'done'
-      && !this.laneTutorial && !this.challengeTutorial && !this.crashTutorial);
+    const hintsAvailable = this.workshopDeparture === 'driving' && this.launchTutorial === 'done'
+      && !this.laneTutorial && !this.challengeTutorial && !this.crashTutorial;
+    if (!hintsAvailable) this.hintsPinned = this.hintsHovered = false;
+    this.hintsButton?.setVisible(hintsAvailable);
+    this.hintsButtonLabel?.setColor(this.hintsPinned ? '#facc15' : '#59dbcb');
+    this.controlsHint?.setVisible(hintsAvailable && (this.hintsPinned || this.hintsHovered));
     this.controlsHint?.update(seconds);
     this.raceMessage.update(seconds);
     this.drawChallengeZone();
