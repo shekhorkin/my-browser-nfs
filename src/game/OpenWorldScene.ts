@@ -28,6 +28,10 @@ import {
   HUD_DEPTH, PAUSE_OVERLAY_DEPTH, PIXELS_PER_METER, KMH_PER_MPS,
 } from './balance/gameBalance';
 import roadUrl from '../assets/racing-road-night-city-preview.png';
+import workshopRoadUrl from '../assets/racing-road-workshop-apron.png';
+
+const WORKSHOP_TILE_INDEX = 0;
+const ROAD_FRAMES = ['upper', 'asphalt', 'lower'] as const;
 
 // Временная визуализация границ, используемых проверкой столкновений.
 const DEBUG_HITBOXES = false;
@@ -110,6 +114,7 @@ export class OpenWorldScene extends Phaser.Scene {
   preload(): void {
     preloadCars(this);
     if (!this.textures.exists('road')) this.load.image('road', roadUrl);
+    if (!this.textures.exists('workshop-road')) this.load.image('workshop-road', workshopRoadUrl);
     Dashboard.preload(this);
   }
 
@@ -1285,13 +1290,16 @@ export class OpenWorldScene extends Phaser.Scene {
   private createRoad(): void {
     const width = GAME_VIEW_WIDTH;
     const height = GAME_VIEW_HEIGHT;
-    const texture = this.textures.get('road');
-    const source = texture.getSourceImage();
-    if (!texture.has('asphalt')) {
-      texture.add('upper', 0, 0, 0, source.width, ROAD_ASPHALT_TOP);
-      texture.add('asphalt', 0, 0, ROAD_ASPHALT_TOP, source.width, ROAD_ASPHALT_BOTTOM - ROAD_ASPHALT_TOP);
-      texture.add('lower', 0, 0, ROAD_ASPHALT_BOTTOM, source.width, source.height - ROAD_ASPHALT_BOTTOM);
+    for (const key of ['road', 'workshop-road']) {
+      const texture = this.textures.get(key);
+      const source = texture.getSourceImage();
+      if (!texture.has('asphalt')) {
+        texture.add('upper', 0, 0, 0, source.width, ROAD_ASPHALT_TOP);
+        texture.add('asphalt', 0, 0, ROAD_ASPHALT_TOP, source.width, ROAD_ASPHALT_BOTTOM - ROAD_ASPHALT_TOP);
+        texture.add('lower', 0, 0, ROAD_ASPHALT_BOTTOM, source.width, source.height - ROAD_ASPHALT_BOTTOM);
+      }
     }
+    const source = this.textures.get('road').getSourceImage();
     const roadHeight = LANE_SPACING * ROAD_LANE_COUNT;
     const vergeHeight = (height - roadHeight) / 2;
     const padding = height / 2 * (1 / (1 - OPEN_WORLD_CAMERA_ZOOM.amplitude) - 1);
@@ -1370,7 +1378,9 @@ export class OpenWorldScene extends Phaser.Scene {
     const firstTile = Math.floor(camera.scrollX / this.tileWidth) - 1;
     this.roadTiles.forEach((bands, index) => {
       const tileIndex = firstTile + index;
-      bands.forEach(tile => {
+      const key = tileIndex === WORKSHOP_TILE_INDEX ? 'workshop-road' : 'road';
+      bands.forEach((tile, bandIndex) => {
+        if (tile.texture.key !== key) tile.setTexture(key, ROAD_FRAMES[bandIndex]);
         tile.x = tileIndex * this.tileWidth;
       });
     });
