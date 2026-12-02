@@ -15,13 +15,13 @@ import {
   GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE,
   LANE_SPACING, ROAD_ASPHALT_TOP, ROAD_ASPHALT_BOTTOM, REAR_END_IMPACT,
   ROAD_LANE_COUNT, OPEN_WORLD_MOVEMENT_SCALE, OPEN_WORLD_ROAD_BUFFER_TILES, WORKSHOP_DEPARTURE, WORKSHOP_CAMERA,
-  MISSION_COINS, TIMED_DISTANCE_MISSION, MISSION_FINISH_LINE, SPEED_BUFF,
+  MISSION_COINS, TIMED_DISTANCE_MISSION, MISSION_FINISH_LINE, SPEED_BUFF, CASH_COINS,
   OPEN_WORLD_DOUBLE_LANE_CHANGE_HOLD_SECONDS,
   OPEN_WORLD_LAUNCH_TUTORIAL, OPEN_WORLD_LANE_TUTORIAL, OPEN_WORLD_CHALLENGE_TUTORIAL,
-  OPEN_WORLD_RACE_CHALLENGE_DISTANCE, OPEN_WORLD_RACE_CHALLENGE_SECONDS, OPEN_WORLD_RACE_REWARD_RUBLES,
+  OPEN_WORLD_RACE_CHALLENGE_DISTANCE, OPEN_WORLD_RACE_CHALLENGE_SECONDS, OPEN_WORLD_RACE_REWARD_DOLLARS,
   OPEN_WORLD_OPPONENT_RETURN,
   OPEN_WORLD_RACE_PREPARATION, OPEN_WORLD_TUTORIAL_RACE, OPEN_WORLD_RACE_ALIGNMENT_ZONE,
-  OPEN_WORLD_CRASH_TUTORIAL, CAR_REPAIR_PRICE_RUBLES,
+  OPEN_WORLD_CRASH_TUTORIAL, CAR_REPAIR_PRICE_DOLLARS,
   TRAFFIC_SPAWN_AHEAD_DISTANCE, CIVILIAN_TRAFFIC, RARE_TRAFFIC_TRUCK,
   OPEN_WORLD_CAMERA_STOP_OFFSET_RATIO, OPEN_WORLD_CAMERA_DRIVE_PLAYER_X_RATIO,
   OPEN_WORLD_CAMERA_CENTER_KMH, OPEN_WORLD_CAMERA_RESPONSE, OPEN_WORLD_CAMERA_ZOOM,
@@ -83,6 +83,9 @@ export class OpenWorldScene extends Phaser.Scene {
   private tripDistanceMeters = 0;
   private tripStartMoney = 0;
   private missionCoin: RoadCoin | null = null;
+  private cashCoins: { x: number; y: number }[] = [];
+  private cashCoinGraphics?: Phaser.GameObjects.Graphics;
+  private cashCoinSpawnRemaining = 0;
   private buffCoin: RoadCoin | null = null;
   private buffSpawnRemaining: number = SPEED_BUFF.firstSpawnSeconds;
   private coinSpawnRemaining: number = MISSION_COINS.firstSpawnSeconds;
@@ -106,7 +109,7 @@ export class OpenWorldScene extends Phaser.Scene {
   private garageButton?: Phaser.GameObjects.Container;
   private freeDriveHintRemaining = 0;
   private rewardNoticeRemaining = 0;
-  private rewardNoticeRubles = 0;
+  private rewardNoticeDollars = 0;
   private rewardedRace: OpenWorldRace | null = null;
   private launchTutorial: 'rev' | 'firstGear' | 'secondGear' | 'thirdGear' | 'done' = 'rev';
   private launchShiftHintShown = false;
@@ -195,7 +198,7 @@ export class OpenWorldScene extends Phaser.Scene {
     this.nextCoinType = Phaser.Math.Between(0, MISSION_COIN_TYPES.length - 1);
     this.hintsPinned = this.hintsHovered = false;
     this.rewardNoticeRemaining = 0;
-    this.rewardNoticeRubles = 0;
+    this.rewardNoticeDollars = 0;
     this.rewardedRace = null;
     this.freeDriveHintRemaining = 0;
     this.launchTutorial = 'done';
@@ -577,16 +580,16 @@ export class OpenWorldScene extends Phaser.Scene {
     this.race?.update(this.getPlayerTrafficState(), this.traffic, this.cameras.main.scrollX, this.viewWidth, seconds);
     if (this.isTutorialRace && this.race?.phase === 'finished' && this.race.result === 'win'
       && !playerProgress.tutorialRewardClaimed) {
-      playerProgress.money += OPEN_WORLD_TUTORIAL_RACE.rewardRubles;
+      playerProgress.money += OPEN_WORLD_TUTORIAL_RACE.rewardDollars;
       playerProgress.tutorialRewardClaimed = true;
       this.rewardNoticeRemaining = OPEN_WORLD_TUTORIAL_RACE.rewardMessageSeconds;
-      this.rewardNoticeRubles = OPEN_WORLD_TUTORIAL_RACE.rewardRubles;
+      this.rewardNoticeDollars = OPEN_WORLD_TUTORIAL_RACE.rewardDollars;
     }
     if (!this.isTutorialRace && this.race?.phase === 'finished' && this.race.result === 'win'
       && this.rewardedRace !== this.race) {
       this.rewardedRace = this.race;
-      playerProgress.money += OPEN_WORLD_RACE_REWARD_RUBLES;
-      this.rewardNoticeRubles = OPEN_WORLD_RACE_REWARD_RUBLES;
+      playerProgress.money += OPEN_WORLD_RACE_REWARD_DOLLARS;
+      this.rewardNoticeDollars = OPEN_WORLD_RACE_REWARD_DOLLARS;
       this.rewardNoticeRemaining = OPEN_WORLD_TUTORIAL_RACE.rewardMessageSeconds;
     }
     if (this.isTutorialRace && this.race?.result === 'win' && !this.crashWarningShown) {
@@ -607,7 +610,57 @@ export class OpenWorldScene extends Phaser.Scene {
     this.updateLaneTutorial();
     if (allowSpawning) this.updateTrafficSpawning(seconds);
     if (!wasLaneTutorial && this.challengeTutorial) this.updateChallenge(seconds);
-    if (!startAnimationWasActive) this.updateMissionCoins(seconds, trafficPlayer);
+    if (!startAnimationWasActive) {
+      this.updateCashCoins(seconds, trafficPlayer);
+      this.updateMissionCoins(seconds, trafficPlayer);
+    }
+  }
+
+  private updateCashCoins(seconds: number, playerBefore: TrafficPlayerState): void {
+    if (this.tripStartElapsed !== null || this.player.isEngineBroken) return;
+    const config = CASH_COINS;
+    const cameraLeft = this.cameras.main.scrollX;
+    const countBefore = this.cashCoins.length;
+    const playerAfter = this.getPlayerTrafficState();
+    this.cashCoins = this.cashCoins.filter(coin => {
+      if (getMissionCoinPickupTime(playerBefore, playerAfter, coin, config.radius) !== null) {
+        playerProgress.money += config.valueDollars;
+        return false;
+      }
+      return coin.x + config.radius >= cameraLeft;
+    });
+
+    if (this.player.currentSpeed > 0) {
+      this.cashCoinSpawnRemaining = Math.max(0, this.cashCoinSpawnRemaining - seconds);
+      if (this.cashCoinSpawnRemaining === 0) {
+        const x = cameraLeft + this.viewWidth + MISSION_COINS.screenMargin + config.radius;
+        const roadTop = (GAME_VIEW_HEIGHT - ROAD_LANE_COUNT * LANE_SPACING) / 2;
+        const lane = Phaser.Math.Between(0, ROAD_LANE_COUNT - 1);
+        const y = roadTop + (lane + 0.5) * LANE_SPACING;
+        // Не накладываем цепочки друг на друга, если машина едет очень медленно.
+        if (this.cashCoins.some(coin => coin.y === y && coin.x >= x - config.spacing)) {
+          this.cashCoinSpawnRemaining = MISSION_COINS.retrySeconds;
+        } else {
+          const count = Phaser.Math.Between(config.minCount, config.maxCount);
+          for (let index = 0; index < count; index++) this.cashCoins.push({ x: x + index * config.spacing, y });
+          this.cashCoinSpawnRemaining = Phaser.Math.FloatBetween(config.spawnMinSeconds, config.spawnMaxSeconds);
+          this.drawCashCoins();
+          return;
+        }
+      }
+    }
+    if (this.cashCoins.length !== countBefore) this.drawCashCoins();
+  }
+
+  private drawCashCoins(): void {
+    const { radius, depth } = CASH_COINS;
+    const graphics = this.cashCoinGraphics ??= this.add.graphics().setDepth(depth);
+    graphics.clear();
+    for (const { x, y } of this.cashCoins) {
+      graphics.fillStyle(0x98621e).fillCircle(x, y, radius);
+      graphics.fillStyle(0xffcc48).fillCircle(x, y - 1, radius - 1);
+      graphics.fillStyle(0xffec9c).fillCircle(x - 2, y - 3, 2);
+    }
   }
 
   private updateMissionCoins(seconds: number, playerBefore: TrafficPlayerState): void {
@@ -740,9 +793,9 @@ export class OpenWorldScene extends Phaser.Scene {
     const success = frontAtDeadline >= mission.finishX - 1e-6;
     if (!success && mission.remainingSeconds > 1e-6) return;
     this.timedMission = null;
-    if (success) playerProgress.money += settings.rewardRubles;
+    if (success) playerProgress.money += settings.rewardDollars;
     else this.clearMissionFinishLine();
-    this.coinNotice = success ? `Задание выполнено! +${settings.rewardRubles} ₽.` : 'Время вышло. Задание не выполнено.';
+    this.coinNotice = success ? `Задание выполнено! +$${settings.rewardDollars}.` : 'Время вышло. Задание не выполнено.';
     this.coinNoticeRemaining = MISSION_COINS.noticeSeconds;
   }
 
@@ -774,6 +827,10 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private clearMissionCoins(): void {
+    this.cashCoins = [];
+    this.cashCoinGraphics?.destroy();
+    this.cashCoinGraphics = undefined;
+    this.cashCoinSpawnRemaining = Phaser.Math.FloatBetween(CASH_COINS.spawnMinSeconds, CASH_COINS.spawnMaxSeconds);
     this.missionCoin?.image.destroy();
     this.buffCoin?.image.destroy();
     this.coinFlashes.forEach(flash => flash.image.destroy());
@@ -1360,7 +1417,7 @@ export class OpenWorldScene extends Phaser.Scene {
     dialog.innerHTML = `
       <h2 id="wager-title">Вызов на гонку</h2>
       <img class="wager-car" alt="Выбранный соперник" draggable="false">
-      <p class="wager-stake">${tutorial ? 'Учебная гонка — без ставки' : `Без взноса. Победа: +${OPEN_WORLD_RACE_REWARD_RUBLES} ₽`}</p>
+      <p class="wager-stake">${tutorial ? 'Учебная гонка — без ставки' : `Без взноса. Победа: +$${OPEN_WORLD_RACE_REWARD_DOLLARS}`}</p>
       ${tutorial ? '' : `<p>Скорость соперника — до ${Math.round(opponent.maximumRaceKmh)} км/ч. За поражение и фальстарт деньги не списываются.</p>`}
       ${tutorial ? '<p>Одно моргание — отказ, два — согласие.<br>Соперник мигнул дважды: он согласен на гонку.</p>' : ''}
       <div class="wager-actions">
@@ -1413,7 +1470,7 @@ export class OpenWorldScene extends Phaser.Scene {
     dialog.setAttribute('aria-labelledby', 'crash-tutorial-title');
     dialog.innerHTML = `
       <h2 id="crash-tutorial-title">Победа!</h2>
-      <p>Баланс: ${playerProgress.money.toLocaleString('ru-RU')} ₽. Деньги нужны для покупки машин и ремонта.</p>
+      <p>Баланс: $${playerProgress.money.toLocaleString('ru-RU')}. Деньги нужны для покупки машин и ремонта.</p>
       <p>Теперь покажем последствия сильного столкновения.</p>
       <p>В короткой учебной сцене автомобиль будет управляться автоматически.</p>
       <div class="wager-actions">
@@ -1575,31 +1632,31 @@ export class OpenWorldScene extends Phaser.Scene {
   private openRepairDialog(): void {
     if (this.wagerOverlay || !this.player?.isEngineBroken || this.player.currentSpeed !== 0) return;
     const brokenId = playerProgress.selectedCar;
-    const missingMoney = Math.max(0, CAR_REPAIR_PRICE_RUBLES - playerProgress.money);
+    const missingMoney = Math.max(0, CAR_REPAIR_PRICE_DOLLARS - playerProgress.money);
     const dialog = document.createElement('dialog');
     dialog.className = 'wager-dialog repair-dialog';
     dialog.setAttribute('aria-labelledby', 'repair-title');
     dialog.innerHTML = `
       <h2 id="repair-title">Машина сломана</h2>
       <p>${PLAYER_CARS[brokenId].name} останется в гараже до ремонта.</p>
-      <p class="wager-stake">Баланс: ${playerProgress.money.toLocaleString('ru-RU')} ₽</p>
+      <p class="wager-stake">Баланс: $${playerProgress.money.toLocaleString('ru-RU')}</p>
       <div class="wager-actions">
-        <button type="button" ${missingMoney > 0 ? 'disabled' : ''}>Ремонт — ${CAR_REPAIR_PRICE_RUBLES} ₽</button>
+        <button type="button" ${missingMoney > 0 ? 'disabled' : ''}>Ремонт — $${CAR_REPAIR_PRICE_DOLLARS}</button>
       </div>
-      ${missingMoney > 0 ? `<p>На ремонт не хватает ${missingMoney.toLocaleString('ru-RU')} ₽. Выбери другую машину, чтобы продолжить.</p>` : ''}
+      ${missingMoney > 0 ? `<p>На ремонт не хватает $${missingMoney.toLocaleString('ru-RU')}. Выбери другую машину, чтобы продолжить.</p>` : ''}
       <div class="starter-cars">
         ${STARTER_CAR_IDS.map(id => {
           const car = PLAYER_CARS[id];
           const condition = playerProgress.ownedCars[id];
-          const needsRepair = condition === 'broken' && car.purchasePriceRubles > 0;
-          const price = condition === undefined ? car.purchasePriceRubles : 0;
+          const needsRepair = condition === 'broken' && car.purchasePriceDollars > 0;
+          const price = condition === undefined ? car.purchasePriceDollars : 0;
           const unavailable = needsRepair || playerProgress.money < price;
-          const label = needsRepair ? 'Нужен ремонт' : car.purchasePriceRubles === 0 ? 'Получить бесплатно'
-            : price > 0 ? `Купить за ${price} ₽` : 'Выбрать';
+          const label = needsRepair ? 'Нужен ремонт' : car.purchasePriceDollars === 0 ? 'Получить бесплатно'
+            : price > 0 ? `Купить за $${price}` : 'Выбрать';
           return `<article class="starter-car">
             <h3>${car.name}</h3>
             <img src="${car.image}" alt="${car.name}" width="240" height="120" draggable="false">
-            <p>${car.maxKmh} км/ч · ${car.purchasePriceRubles === 0 ? 'Бесплатно' : condition === undefined ? `${price} ₽` : 'Уже в гараже'}</p>
+            <p>${car.maxKmh} км/ч · ${car.purchasePriceDollars === 0 ? 'Бесплатно' : condition === undefined ? `$${price}` : 'Уже в гараже'}</p>
             ${condition === 'damaged' ? '<p>Есть повреждения</p>' : ''}
             <div class="wager-actions"><button type="button" ${unavailable ? 'disabled' : ''}>${label}</button></div>
           </article>`;
@@ -1954,7 +2011,7 @@ export class OpenWorldScene extends Phaser.Scene {
     const departureMessage = this.workshopDeparture === 'waiting' ? 'Нажми ↑, чтобы выехать.' : '';
     const message = this.player.isEngineBroken ? damageMessage
       : [departureMessage, tutorialMessage, this.race?.message, this.rewardNoticeRemaining > 0
-        ? `Награда: +${this.rewardNoticeRubles} ₽.\nДеньги нужны для покупки машин и ремонта.` : '',
+        ? `Награда: +$${this.rewardNoticeDollars}.\nДеньги нужны для покупки машин и ремонта.` : '',
         this.coinNoticeRemaining > 0 ? this.coinNotice : '', damageMessage].filter(Boolean).join('\n');
     this.raceMessage.setText(message).setVisible(message.length > 0);
     const activeMission = this.timedMission;
@@ -2001,15 +2058,15 @@ export class OpenWorldScene extends Phaser.Scene {
       const summary = this.getTripSummary();
       this.tripStatsText?.setText(`Путь: ${summary.distance}\nВремя: ${summary.time}`);
     }
-    this.balanceText?.setText(`Баланс: ${playerProgress.money.toLocaleString('ru-RU')} ₽`);
+    this.balanceText?.setText(`Баланс: $${playerProgress.money.toLocaleString('ru-RU')}`);
     const balanceColor = this.rewardNoticeRemaining > 0 ? '#22c55e' : '#ffffff';
     if (this.balanceText && this.balanceText.style.color !== balanceColor) this.balanceText.setColor(balanceColor);
     const recoveryId = playerProgress.recoveryCar;
     const recovering = recoveryId !== null && playerProgress.ownedCars[recoveryId] !== 'healthy';
     const goal = recovering
-      ? playerProgress.money >= CAR_REPAIR_PRICE_RUBLES
+      ? playerProgress.money >= CAR_REPAIR_PRICE_DOLLARS
         ? `${PLAYER_CARS[recoveryId].name}:\nНа ремонт накоплено!\nG — гараж`
-        : `Цель: восстановить ${PLAYER_CARS[recoveryId].name}\nНакопи ${CAR_REPAIR_PRICE_RUBLES} ₽: сейчас ${playerProgress.money.toLocaleString('ru-RU')} ₽\nG — гараж`
+        : `Цель: восстановить ${PLAYER_CARS[recoveryId].name}\nНакопи $${CAR_REPAIR_PRICE_DOLLARS}: сейчас $${playerProgress.money.toLocaleString('ru-RU')}\nG — гараж`
       : '';
     this.recoveryGoalText?.setText(goal).setVisible(goal.length > 0);
     this.garageButton?.setVisible(this.canFinishTrip());

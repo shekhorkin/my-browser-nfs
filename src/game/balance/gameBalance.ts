@@ -28,7 +28,7 @@ export const COLLISION_DAMAGE = {
   shiftDurationMultiplier: 1.5,
   brokenDecelerationKmhPerSecond: 15,
 } as const;
-export const CAR_REPAIR_PRICE_RUBLES = 1000;
+export const CAR_REPAIR_PRICE_DOLLARS = 1000;
 // Дым из щелей капота: время в секундах, размеры и скорости — в игровых пикселях.
 export const HOOD_SMOKE = {
   maxParticles: 24,
@@ -85,9 +85,9 @@ export const OPEN_WORLD_MOVEMENT_SCALE = 3.5;
 export const MISSION_COINS = {
   diameter: 52,
   pickupRadiusRatio: 0.4,
-  firstSpawnSeconds: 3,
-  spawnMinSeconds: 5,
-  spawnMaxSeconds: 8,
+  firstSpawnSeconds: 12,
+  spawnMinSeconds: 12,
+  spawnMaxSeconds: 18,
   retrySeconds: 0.5,
   screenMargin: 80,
   trafficClearance: 160,
@@ -99,10 +99,20 @@ export const MISSION_COINS = {
   depth: 1,
   flashDepth: 4,
 } as const;
+export const CASH_COINS = {
+  radius: 9.6,
+  spacing: 78,
+  minCount: 1,
+  maxCount: 5,
+  spawnMinSeconds: 1,
+  spawnMaxSeconds: 2.5,
+  valueDollars: 1,
+  depth: 0,
+} as const;
 export const TIMED_DISTANCE_MISSION = {
   distanceMeters: 500,
   durationSeconds: 20,
-  rewardRubles: 100,
+  rewardDollars: 100,
 } as const;
 export const SPEED_BUFF = {
   firstSpawnSeconds: 2,
@@ -203,7 +213,7 @@ export const OPEN_WORLD_CHALLENGE_TUTORIAL = {
 export const OPEN_WORLD_TUTORIAL_RACE = {
   maximumSpeedRatio: 0.8,
   accelerationMultiplier: 0.6,
-  rewardRubles: 500,
+  rewardDollars: 500,
   rewardMessageSeconds: 8,
 } as const;
 // Постановочная авария: скорости — км/ч, замедление — км/ч за секунду, зазор — мировые пиксели.
@@ -219,13 +229,13 @@ export const OPEN_WORLD_CRASH_TUTORIAL = {
   stepSeconds: 1 / 120,
   sprite: 'traffic-sedan-black',
 } as const;
-// Вызов на заезд: разница координат передних бамперов вдоль дороги в пикселях, ставка в рублях.
+// Вызов на заезд: разница координат передних бамперов вдоль дороги в пикселях, награда в долларах.
 export const OPEN_WORLD_RACE_CHALLENGE_DISTANCE = 40;
 export const OPEN_WORLD_RACE_CHALLENGE_SECONDS = 2;
 export const OPEN_WORLD_RACE_ACCEPT_CHANCE = 0.5;
 export const OPEN_WORLD_RACE_ACCEPT_BLINKS = 2;
 export const OPEN_WORLD_RACE_REFUSE_BLINKS = 1;
-export const OPEN_WORLD_RACE_REWARD_RUBLES = 200;
+export const OPEN_WORLD_RACE_REWARD_DOLLARS = 200;
 export const OPEN_WORLD_FREE_DRIVE_HINT_SECONDS = 12;
 // Возврат выбранного соперника при вызове и выравнивании: секунды за левым краем,
 // отступ при переносе — в мировых пикселях за правым краем экрана.

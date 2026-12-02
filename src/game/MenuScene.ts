@@ -4,7 +4,7 @@ import { preloadCars, createCarSprite, getCarSize } from './carSprites';
 import { PLAYER_CARS, STARTER_CAR_IDS, type PlayerCarId } from './balance/playerCarBalance';
 import { playerProgress, selectOwnedCar, selectStarterCar, repairCar, type TransmissionMode } from './playerProgress';
 import {
-  GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE, CAR_REPAIR_PRICE_RUBLES, COLLISION_DAMAGE,
+  GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE, CAR_REPAIR_PRICE_DOLLARS, COLLISION_DAMAGE,
 } from './balance/gameBalance';
 
 const CAR_IDS = Object.keys(PLAYER_CARS) as PlayerCarId[];
@@ -102,11 +102,11 @@ export class MenuScene extends Phaser.Scene {
     this.text(1020, 36, 'БАЛАНС', 11, TEXT.muted);
     const money = playerProgress.money;
     const from = Math.max(0, Math.min(moneyFrom, money));
-    const balanceText = this.text(1020, 52, `${from.toLocaleString('ru-RU')} ₽`, 25, TEXT.yellow);
+    const balanceText = this.text(1020, 52, `$${from.toLocaleString('ru-RU')}`, 25, TEXT.yellow);
     if (from < money) {
       this.balanceTween = this.tweens.addCounter({
         from, to: money, duration: BALANCE_ANIMATION_MS, ease: 'Cubic.easeOut',
-        onUpdate: tween => balanceText.setText(`${Math.round(tween.getValue() ?? money).toLocaleString('ru-RU')} ₽`),
+        onUpdate: tween => balanceText.setText(`$${Math.round(tween.getValue() ?? money).toLocaleString('ru-RU')}`),
       });
     }
     this.panel(32, 118, 250, 538);
@@ -161,9 +161,9 @@ export class MenuScene extends Phaser.Scene {
       ? 'A — выше · Z — ниже' : 'Газ и тормоз — под твоим контролем', 12, TEXT.muted);
     const starterId = STARTER_CAR_IDS.find(starter => starter === id);
     if (starterId !== undefined && (condition === undefined
-      || condition === 'broken' && PLAYER_CARS[starterId].purchasePriceRubles === 0)) {
-      const price = PLAYER_CARS[starterId].purchasePriceRubles;
-      this.button(916, 575, 308, 58, price === 0 ? 'Получить бесплатно' : `Купить за ${price} ₽`,
+      || condition === 'broken' && PLAYER_CARS[starterId].purchasePriceDollars === 0)) {
+      const price = PLAYER_CARS[starterId].purchasePriceDollars;
+      this.button(916, 575, 308, 58, price === 0 ? 'Получить бесплатно' : `Купить за $${price}`,
         () => { if (selectStarterCar(starterId)) this.drawGarage(); }, playerProgress.money >= price, COLOR.accent);
     } else if (condition !== undefined) {
       this.button(916, 575, 308, 58, condition === 'broken' ? 'Нужен ремонт' : 'ИГРАТЬ →',
@@ -192,8 +192,8 @@ export class MenuScene extends Phaser.Scene {
     this.text(60, y + 12, car.name, 14);
     this.car(id, 158, y + 71, 190, 70);
     const status = condition === 'broken' ? 'Нужен ремонт' : condition === 'damaged' ? 'Есть повреждения'
-      : condition ? 'В гараже' : 'purchasePriceRubles' in car
-        ? car.purchasePriceRubles === 0 ? 'Бесплатно' : `${car.purchasePriceRubles} ₽` : 'Нет в гараже';
+      : condition ? 'В гараже' : 'purchasePriceDollars' in car
+        ? car.purchasePriceDollars === 0 ? 'Бесплатно' : `$${car.purchasePriceDollars}` : 'Нет в гараже';
     this.text(60, y + 113, status, 10, condition === 'healthy' ? TEXT.teal : TEXT.yellow);
   }
 
@@ -224,7 +224,7 @@ export class MenuScene extends Phaser.Scene {
     const id = this.viewedCar;
     const condition = playerProgress.ownedCars[id];
     if (this.repairDialog || condition !== 'damaged' && condition !== 'broken') return;
-    const missing = Math.max(0, CAR_REPAIR_PRICE_RUBLES - playerProgress.money);
+    const missing = Math.max(0, CAR_REPAIR_PRICE_DOLLARS - playerProgress.money);
     const dialog = document.createElement('dialog');
     dialog.className = 'wager-dialog menu-repair-dialog';
     dialog.setAttribute('aria-labelledby', 'menu-repair-title');
@@ -232,9 +232,9 @@ export class MenuScene extends Phaser.Scene {
       <h2 id="menu-repair-title">Ремонт автомобиля</h2>
       <p>${PLAYER_CARS[id].name}</p>
       <p>Будут устранены все повреждения.</p>
-      <p class="wager-stake">Стоимость: <strong>${CAR_REPAIR_PRICE_RUBLES.toLocaleString('ru-RU')} ₽</strong></p>
-      <p>Баланс: ${playerProgress.money.toLocaleString('ru-RU')} ₽</p>
-      ${missing > 0 ? `<p>Не хватает ${missing.toLocaleString('ru-RU')} ₽</p>` : ''}
+      <p class="wager-stake">Стоимость: <strong>$${CAR_REPAIR_PRICE_DOLLARS.toLocaleString('ru-RU')}</strong></p>
+      <p>Баланс: $${playerProgress.money.toLocaleString('ru-RU')}</p>
+      ${missing > 0 ? `<p>Не хватает $${missing.toLocaleString('ru-RU')}</p>` : ''}
       <div class="wager-actions">
         <button type="button" ${missing > 0 ? 'disabled' : ''}>Отремонтировать</button>
         <button type="button">Отменить</button>

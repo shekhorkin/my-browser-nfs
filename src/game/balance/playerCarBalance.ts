@@ -118,7 +118,7 @@ export const PLAYER_CARS = {
     ...BUDGET_DRIVETRAIN,
     name: 'Старый хэтчбек',
     image: freeHatchbackUrl,
-    purchasePriceRubles: 0,
+    purchasePriceDollars: 0,
     hoodSmokeOutlets: [
       { xRatio: 0.45, yRatio: 0 },
       { xRatio: 0.32, yRatio: -0.36 },
@@ -132,7 +132,7 @@ export const PLAYER_CARS = {
     ...BUDGET_DRIVETRAIN,
     name: 'Бюджетный седан',
     image: budgetSedanUrl,
-    purchasePriceRubles: 200,
+    purchasePriceDollars: 200,
     hoodSmokeOutlets: [
       { xRatio: 0.45, yRatio: 0 },
       { xRatio: 0.32, yRatio: -0.34 },
@@ -146,7 +146,7 @@ export const PLAYER_CARS = {
     ...BUDGET_DRIVETRAIN,
     name: 'Бюджетное купе',
     image: budgetCoupeUrl,
-    purchasePriceRubles: 500,
+    purchasePriceDollars: 500,
     hoodSmokeOutlets: [
       { xRatio: 0.45, yRatio: 0 },
       { xRatio: 0.3, yRatio: -0.35 },
@@ -158,7 +158,7 @@ export const PLAYER_CARS = {
   },
 } as const satisfies Record<string, CarPerformance & {
   name: string; image: string; hoodSmokeOutlets: readonly HoodSmokeOutlet[];
-  purchasePriceRubles?: number;
+  purchasePriceDollars?: number;
 }>;
 
 export type PlayerCarId = keyof typeof PLAYER_CARS;

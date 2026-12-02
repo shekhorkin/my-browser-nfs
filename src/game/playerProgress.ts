@@ -1,5 +1,5 @@
 import { PLAYER_CARS, type PlayerCarId, type StarterCarId } from './balance/playerCarBalance';
-import { CAR_REPAIR_PRICE_RUBLES } from './balance/gameBalance';
+import { CAR_REPAIR_PRICE_DOLLARS } from './balance/gameBalance';
 
 export type CarCondition = 'healthy' | 'damaged' | 'broken';
 export type TransmissionMode = 'manual' | 'automatic';
@@ -30,7 +30,7 @@ export const playerProgress: PlayerProgress = {
 
 export function selectStarterCar(id: StarterCarId): boolean {
   const condition = playerProgress.ownedCars[id];
-  const purchasePrice = PLAYER_CARS[id].purchasePriceRubles;
+  const purchasePrice = PLAYER_CARS[id].purchasePriceDollars;
   if (condition === 'broken' && purchasePrice > 0) return false;
   const price = condition === undefined ? purchasePrice : 0;
   if (playerProgress.money < price) return false;
@@ -48,8 +48,8 @@ export function repairSelectedCar(): boolean {
 
 export function repairCar(id: PlayerCarId): boolean {
   const condition = playerProgress.ownedCars[id];
-  if (condition === undefined || condition === 'healthy' || playerProgress.money < CAR_REPAIR_PRICE_RUBLES) return false;
-  playerProgress.money -= CAR_REPAIR_PRICE_RUBLES;
+  if (condition === undefined || condition === 'healthy' || playerProgress.money < CAR_REPAIR_PRICE_DOLLARS) return false;
+  playerProgress.money -= CAR_REPAIR_PRICE_DOLLARS;
   playerProgress.ownedCars[id] = 'healthy';
   return true;
 }
