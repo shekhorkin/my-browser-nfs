@@ -123,6 +123,7 @@ export class OpenWorldScene extends Phaser.Scene {
     opponent: TrafficCar | null; phase: 'prepare' | 'approach' | 'braking'; visibleSeconds: number;
   } | null = null;
   private pauseOverlay!: Phaser.GameObjects.Container;
+  private roadFocusDot?: HTMLElement;
   private hitboxDebug?: Phaser.GameObjects.Graphics;
   private wagerOverlay: HTMLDialogElement | null = null;
   private repairDialogOpen = false;
@@ -227,6 +228,19 @@ export class OpenWorldScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.closeWagerDialog, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.clearCollisionEffects, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.clearMissionCoins, this);
+    const canvasParent = this.game?.canvas?.parentElement;
+    if (canvasParent) {
+      const dot = document.createElement('span');
+      dot.className = 'road-focus-dot';
+      dot.hidden = true;
+      dot.setAttribute('aria-hidden', 'true');
+      canvasParent.append(dot);
+      this.roadFocusDot = dot;
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+        dot.remove();
+        this.roadFocusDot = undefined;
+      });
+    }
     this.laneHoldDirection = null;
     this.laneHoldSeconds = 0;
     this.cameras.main.setScroll(0, 0);
@@ -429,6 +443,7 @@ export class OpenWorldScene extends Phaser.Scene {
     if (pausePressed) {
       this.isPaused = !this.isPaused;
       this.pauseOverlay.setVisible(this.isPaused);
+      this.updateRoadFocusDot();
       if (this.isPaused) this.cameras.main.shakeEffect.reset();
     }
     if (this.isPaused || pausePressed) return;
@@ -1908,7 +1923,14 @@ export class OpenWorldScene extends Phaser.Scene {
     this.traffic.forEach(car => draw(car.state, TRAFFIC_HITBOX_COLOR));
   }
 
+  private updateRoadFocusDot(): void {
+    if (this.roadFocusDot) {
+      this.roadFocusDot.hidden = this.isPaused || this.workshopDeparture !== 'driving' || this.tripStartElapsed !== null;
+    }
+  }
+
   private updateView(seconds = 0): void {
+    this.updateRoadFocusDot();
     const tutorialMessage = this.launchTutorial === 'rev'
       ? 'Зажми ↑, чтобы поднять обороты.'
       : this.launchTutorial === 'firstGear'
