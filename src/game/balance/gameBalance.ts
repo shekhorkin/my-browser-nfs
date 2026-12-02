@@ -382,10 +382,14 @@ export const OPEN_WORLD_LANE_CHANGE_STRAIGHTEN_SPEED = 350;
 // Целевой ракурс зависит от скорости, а камера плавно приближается к нему.
 // Смещение 0.34 от центра ставит машину на 16% ширины экрана при остановке.
 export const OPEN_WORLD_CAMERA_STOP_OFFSET_RATIO = 0.34;
+// Крайнее положение машины при разгоне, от левого края экрана.
+export const OPEN_WORLD_CAMERA_DRIVE_PLAYER_X_RATIO = 0.25;
 export const OPEN_WORLD_CAMERA_CENTER_KMH = 160;
 export const OPEN_WORLD_CAMERA_RESPONSE = 2.5;
-// Случайный зум: амплитуда — доля масштаба, интервалы — секунды, response — скорость сглаживания.
+const WORKSHOP_DEPARTURE_ZOOM = 1.18;
+// На дороге сохраняем 80% дополнительного приближения у гаража.
 export const OPEN_WORLD_CAMERA_ZOOM = {
+  base: 1 + (WORKSHOP_DEPARTURE_ZOOM - 1) * 0.8,
   amplitude: 0.01,
   minSeconds: 2,
   maxSeconds: 4,
@@ -393,9 +397,11 @@ export const OPEN_WORLD_CAMERA_ZOOM = {
 } as const;
 // Постановка выезда: масштаб относительно игрового, длительности — секунды.
 export const WORKSHOP_CAMERA = {
-  departureZoom: 1.18,
+  departureZoom: WORKSHOP_DEPARTURE_ZOOM,
   followResponse: 5,
   followLagSeconds: 0.08,
+  framingTransitionStart: 0.5,
+  framingProgressAtStart: 0.8,
   playerScreenXRatio: 0.42,
   playerScreenYRatio: 0.42,
   counterHeadingDegrees: 5,

@@ -23,7 +23,8 @@ import {
   OPEN_WORLD_RACE_PREPARATION, OPEN_WORLD_TUTORIAL_RACE, OPEN_WORLD_RACE_ALIGNMENT_ZONE,
   OPEN_WORLD_CRASH_TUTORIAL, CAR_REPAIR_PRICE_RUBLES,
   TRAFFIC_SPAWN_AHEAD_DISTANCE, CIVILIAN_TRAFFIC, RARE_TRAFFIC_TRUCK,
-  OPEN_WORLD_CAMERA_STOP_OFFSET_RATIO, OPEN_WORLD_CAMERA_CENTER_KMH, OPEN_WORLD_CAMERA_RESPONSE, OPEN_WORLD_CAMERA_ZOOM,
+  OPEN_WORLD_CAMERA_STOP_OFFSET_RATIO, OPEN_WORLD_CAMERA_DRIVE_PLAYER_X_RATIO,
+  OPEN_WORLD_CAMERA_CENTER_KMH, OPEN_WORLD_CAMERA_RESPONSE, OPEN_WORLD_CAMERA_ZOOM,
   OPEN_WORLD_CAMERA_DRIFT_START_KMH, OPEN_WORLD_CAMERA_DRIFT_FULL_KMH,
   OPEN_WORLD_CAMERA_DRIFT_AMPLITUDE, OPEN_WORLD_CAMERA_DRIFT_FREQUENCY, OPEN_WORLD_CAMERA_DRIFT_RESPONSE,
   OPEN_WORLD_CAMERA_SHIFT_FULL_KMH, OPEN_WORLD_CAMERA_SHIFT_MAX_AMPLITUDE, OPEN_WORLD_CAMERA_SHIFT_SECONDS,
@@ -1710,14 +1711,14 @@ export class OpenWorldScene extends Phaser.Scene {
     const kmh = Math.abs(this.player.currentSpeed) / PIXELS_PER_METER * KMH_PER_MPS;
     const cinematic = this.updateDepartureCamera(seconds);
     if (!cinematic) {
+      const settings = OPEN_WORLD_CAMERA_ZOOM;
       if (kmh === 0) {
-        this.cameraZoomTarget = 1;
+        this.cameraZoomTarget = settings.base;
         this.cameraZoomRemaining = 0;
       } else if (seconds > 0) {
         this.cameraZoomRemaining -= seconds;
         if (this.cameraZoomRemaining <= 0) {
-          const settings = OPEN_WORLD_CAMERA_ZOOM;
-          this.cameraZoomTarget = Phaser.Math.FloatBetween(1 - settings.amplitude, 1 + settings.amplitude);
+          this.cameraZoomTarget = settings.base * Phaser.Math.FloatBetween(1 - settings.amplitude, 1 + settings.amplitude);
           this.cameraZoomRemaining = Phaser.Math.FloatBetween(settings.minSeconds, settings.maxSeconds);
         }
       }
@@ -1728,7 +1729,7 @@ export class OpenWorldScene extends Phaser.Scene {
     const baseY = GAME_VIEW_HEIGHT / 2 * (1 - 1 / this.cameraZoom);
     this.hud?.setScale(1 / this.cameraZoom);
     const framingBlend = 1 - Math.exp(-OPEN_WORLD_CAMERA_RESPONSE * seconds);
-    this.cameraOffsetX += (this.getCameraOffset(kmh) - this.cameraOffsetX) * framingBlend;
+    this.cameraOffsetX += (this.getCameraOffset(kmh, cinematic) - this.cameraOffsetX) * framingBlend;
     const motionStrength = Phaser.Math.Clamp(kmh / OPEN_WORLD_CAMERA_SHIFT_FULL_KMH, 0, 1);
     const blend = 1 - Math.exp(-OPEN_WORLD_CAMERA_DRIFT_RESPONSE * seconds);
     const driftStrength = Phaser.Math.Clamp(
@@ -1761,7 +1762,12 @@ export class OpenWorldScene extends Phaser.Scene {
         this.departureFollow.x += (targetX - this.departureFollow.x) * follow;
         this.departureFollow.y += (targetY - this.departureFollow.y) * follow;
       }
-      this.cameras.main.scrollX = baseX + (this.departureFollow.x - baseX) * this.departureCameraStrength;
+      const departureX = baseX + (this.departureFollow.x - baseX) * this.departureCameraStrength;
+      const framingProgress = this.getDepartureFramingProgress();
+      const drivingOffset = this.viewWidth * (0.5 - OPEN_WORLD_CAMERA_DRIVE_PLAYER_X_RATIO);
+      const drivingX = this.player.body.x - this.viewWidth / 2 + drivingOffset;
+      this.cameras.main.scrollX = departureX + (drivingX - departureX) * framingProgress;
+      if (framingProgress === 1) this.cameraOffsetX = drivingOffset;
       this.cameras.main.scrollY = Phaser.Math.Clamp(baseY + (this.departureFollow.y - baseY) * this.departureCameraStrength, 0, maximumY);
     } else {
       this.cameras.main.scrollX = baseX;
@@ -1786,14 +1792,14 @@ export class OpenWorldScene extends Phaser.Scene {
         this.departureCameraStrength = 1;
       } else {
         const progress = smooth((elapsed - settings.startPunchSeconds) / settings.returnSeconds);
-        this.cameraZoom = settings.startZoom + (1 - settings.startZoom) * progress;
+        this.cameraZoom = settings.startZoom + (OPEN_WORLD_CAMERA_ZOOM.base - settings.startZoom) * progress;
         this.departureCameraStrength = 1 - progress;
       }
       this.startText?.setAlpha(Phaser.Math.Clamp((settings.startTextSeconds - elapsed) / settings.startTextFadeSeconds, 0, 1))
         .setVisible(elapsed < settings.startTextSeconds);
       if (elapsed >= settings.startPunchSeconds + settings.returnSeconds) {
         this.tripStartElapsed = null;
-        this.cameraZoom = this.cameraZoomTarget = 1;
+        this.cameraZoom = this.cameraZoomTarget = OPEN_WORLD_CAMERA_ZOOM.base;
       }
     } else {
       this.departureCameraStrength = 0;
@@ -1803,10 +1809,29 @@ export class OpenWorldScene extends Phaser.Scene {
     return true;
   }
 
-  private getCameraOffset(kmh: number): number {
-    const progress = Phaser.Math.Clamp(kmh / OPEN_WORLD_CAMERA_CENTER_KMH, 0, 1);
-    // Положительное смещение камеры оставляет машину слева; целевое смещение на пороге нулевое.
-    return this.viewWidth * OPEN_WORLD_CAMERA_STOP_OFFSET_RATIO * (1 - progress);
+  private getDepartureFramingProgress(): number {
+    const settings = WORKSHOP_CAMERA;
+    const handoff = settings.framingProgressAtStart;
+    let progress: number;
+    if (this.workshopDeparture === 'waiting') return 0;
+    if (this.workshopDeparture === 'exiting') {
+      const distance = WORKSHOP_DEPARTURE.distance + WORKSHOP_DEPARTURE.roadDriftDistance;
+      const departure = (this.player.body.x - this.workshopStartX) / distance;
+      const start = settings.framingTransitionStart;
+      progress = handoff * Phaser.Math.Clamp((departure - start) / (1 - start), 0, 1);
+    } else {
+      const startDuration = settings.startPunchSeconds + settings.returnSeconds;
+      progress = this.tripStartElapsed === null ? 1 : handoff + (1 - handoff) * this.tripStartElapsed / startDuration;
+    }
+    return progress ** 2 * (3 - 2 * progress);
+  }
+
+  private getCameraOffset(kmh: number, cinematic = false): number {
+    const referenceKmh = cinematic ? OPEN_WORLD_CAMERA_CENTER_KMH : WORKSHOP_DEPARTURE.speedKmh;
+    const progress = Phaser.Math.Clamp(kmh / referenceKmh, 0, 1);
+    // Во время выезда сохраняем прежнюю композицию при переходе от камеры гаража.
+    const driveOffset = cinematic ? 0 : 0.5 - OPEN_WORLD_CAMERA_DRIVE_PLAYER_X_RATIO;
+    return this.viewWidth * (OPEN_WORLD_CAMERA_STOP_OFFSET_RATIO * (1 - progress) + driveOffset * progress);
   }
 
   private get viewWidth(): number {
