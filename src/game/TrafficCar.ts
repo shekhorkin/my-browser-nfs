@@ -4,12 +4,13 @@ import { Brakes } from './Brakes';
 import { LaneChange } from './LaneChange';
 import { coast } from './carMovement';
 import { CutInResponse } from './CutInResponse';
-import { getCarSize, type TrafficSprite } from './carSprites';
+import { getCarSize, type CarSprite, type TrafficSprite } from './carSprites';
+import { BOSS_RACE } from './balance/bossEncounters';
 import { TRAFFIC_CAR_PROFILES, type CarPerformance } from './balance/trafficCarBalance';
 import {
   GAME_VIEW_HEIGHT,
   ROAD_LANE_COUNT, CIVILIAN_TRAFFIC,
-  PIXELS_PER_METER, KMH_PER_MPS, OPEN_WORLD_MOVEMENT_SCALE,
+  PIXELS_PER_METER, KMH_PER_MPS, OPEN_WORLD_MOVEMENT_SCALE, SPEED_BUFF,
   TRAFFIC_MIN_KMH, TRAFFIC_MAX_KMH, TRAFFIC_CRUISE_MIN_SECONDS, TRAFFIC_CRUISE_MAX_SECONDS,
   TRAFFIC_SPEED_TOLERANCE_KMH,
   TRAFFIC_OFFSCREEN_SECONDS, TRAFFIC_INITIAL_SCREEN_RATIO, TRAFFIC_SPAWN_AHEAD_DISTANCE,
@@ -87,11 +88,14 @@ export class TrafficCar {
   private refusedChallenge = false;
   private performance!: CarPerformance;
   private preparation: { align: boolean } | null = null;
+  private bossRaceMaximumKmh: number | null = null;
+  private bossBuffSeconds = 0;
+  private passingBrakingPlayer = false;
 
   constructor(
     private readonly scene: Phaser.Scene, cameraLeft: number, screenWidth: number,
     private readonly spawnLane?: number,
-    private readonly civilian?: { sprite: TrafficSprite; x: number }
+    private readonly civilian?: { sprite: TrafficSprite; x: number; skin?: CarSprite }
   ) {
     this.spawn(civilian?.x ?? cameraLeft + screenWidth * TRAFFIC_INITIAL_SCREEN_RATIO);
   }
@@ -109,7 +113,31 @@ export class TrafficCar {
   }
 
   get maximumRaceKmh(): number {
-    return this.mode === 'race' ? this.tutorialRaceMaximumKmh ?? this.performance.maxKmh : this.performance.maxKmh;
+    if (this.bossRaceMaximumKmh !== null) {
+      return this.bossRaceMaximumKmh + (this.bossBuffSeconds > 0 ? SPEED_BUFF.maxSpeedBonusKmh : 0);
+    }
+    return this.mode === 'race'
+      ? this.tutorialRaceMaximumKmh ?? this.performance.maxKmh : this.performance.maxKmh;
+  }
+
+  get remainingBossBuffSeconds(): number {
+    return this.bossBuffSeconds;
+  }
+
+  collectBossBuff(): void {
+    if (this.bossRaceMaximumKmh === null) return;
+    this.bossBuffSeconds = SPEED_BUFF.durationSeconds;
+    this.car.setSpeedBuff(true);
+    this.setPreparationSpeed(this.maximumRaceKmh);
+  }
+
+  advanceBossBuff(seconds: number): void {
+    if (this.bossBuffSeconds === 0) return;
+    this.bossBuffSeconds = Math.max(0, this.bossBuffSeconds - seconds);
+    if (this.bossBuffSeconds === 0) {
+      this.car.setSpeedBuff(false);
+      this.setPreparationSpeed(this.maximumRaceKmh);
+    }
   }
 
   // Сохраняем эту же машину, её скорость и характеристики; подбираем свободное место впереди.
@@ -150,6 +178,16 @@ export class TrafficCar {
     this.isBraking = false;
   }
 
+  setEncounterSpeed(speedX: number): void {
+    this.tutorialSpeed = Math.max(0, speedX / OPEN_WORLD_MOVEMENT_SCALE);
+    this.car.startDriving(this.tutorialSpeed, true);
+  }
+
+  endEncounterDrive(): void {
+    this.setTutorialSpeed(null);
+    this.targetSpeed = this.cruiseMaxKmh / KMH_PER_MPS * PIXELS_PER_METER;
+  }
+
   private get cruiseMaxKmh(): number {
     return Math.min(this.performance.maxKmh, this.civilian ? CIVILIAN_TRAFFIC.maxKmh : TRAFFIC_MAX_KMH);
   }
@@ -179,15 +217,29 @@ export class TrafficCar {
     this.targetSpeed = Phaser.Math.Clamp(kmh, 0, this.maximumRaceKmh) / KMH_PER_MPS * PIXELS_PER_METER;
   }
 
-  startRace(): void {
+  startRace(bossMaximumKmh?: number): void {
     if (!this.preparation || this.mode === 'race') return;
     this.mode = 'race';
+    this.bossRaceMaximumKmh = bossMaximumKmh ?? null;
     this.setPreparationSpeed(this.maximumRaceKmh);
+    if (bossMaximumKmh !== undefined) {
+      const { transmission } = this.performance;
+      this.car.setPerformance({
+        ...this.performance,
+        maxKmh: bossMaximumKmh,
+        accelerationMultiplier: this.performance.accelerationMultiplier * BOSS_RACE.accelerationMultiplier,
+        transmission: transmission && {
+          ...transmission,
+          finalDrive: transmission.finalDrive * this.performance.maxKmh / bossMaximumKmh,
+        },
+      });
+      this.car.startDriving(this.car.currentSpeed, true);
+    }
     if (this.tutorialRaceMaximumKmh !== null) {
       this.car.setPerformance({ ...this.performance, maxKmh: this.tutorialRaceMaximumKmh,
         accelerationMultiplier: this.performance.accelerationMultiplier * OPEN_WORLD_TUTORIAL_RACE.accelerationMultiplier });
     } else {
-      this.cutIn = new CutInResponse(this.scene, this.car, this.laneChange, this.brakes);
+      this.cutIn = new CutInResponse(this.scene, this.car, this.laneChange, this.brakes, bossMaximumKmh !== undefined);
     }
     this.resetPassPlanning();
   }
@@ -198,6 +250,10 @@ export class TrafficCar {
     this.mode = 'traffic';
     this.preparation = null;
     this.tutorialRaceMaximumKmh = null;
+    this.bossRaceMaximumKmh = null;
+    this.bossBuffSeconds = 0;
+    this.car.setSpeedBuff(false);
+    this.passingBrakingPlayer = false;
     this.car.setPerformance(this.performance);
     this.car.setBoost();
     this.brakes.forceMultiplier = 1;
@@ -244,7 +300,7 @@ export class TrafficCar {
 
   get state(): TrafficPlayerState {
     return {
-      x: this.body.x, y: this.body.y, speedX: this.car.currentSpeed * OPEN_WORLD_MOVEMENT_SCALE,
+      x: this.body.x, y: this.body.y, speedX: (this.tutorialSpeed ?? this.car.currentSpeed) * OPEN_WORLD_MOVEMENT_SCALE,
       length: this.body.displayWidth, width: this.body.displayHeight, angle: this.body.angle,
       occupiedLanes: this.laneChange.occupiedLanes, braking: this.isBraking,
       brakeMultiplier: this.brakes.forceMultiplier,
@@ -284,11 +340,17 @@ export class TrafficCar {
     if (leaderIndex !== this.leaderIndex) this.resetPassPlanning();
     this.leaderIndex = leaderIndex;
     const leader = this.vehicles[leaderIndex] ?? player;
+    if (this.bossRaceMaximumKmh !== null) {
+      const playerFront = player.x + this.halfSize(player.length, player.width, player.angle).x;
+      const bossRear = this.body.x - this.halfSize(this.body.displayWidth, this.body.displayHeight, this.body.angle).x;
+      this.passingBrakingPlayer = bossRear < playerFront && (player.braking || this.passingBrakingPlayer);
+    }
+    const attack = this.passingBrakingPlayer && leaderIndex === 0;
     const reactionPending = this.cutIn?.reactionPending ?? false;
-    const situation = this.assessTraffic(seconds, leader, slowdownExpired || reactionPending);
+    const situation = this.assessTraffic(seconds, leader, slowdownExpired || reactionPending, attack);
     if (this.cutIn?.updateWindow(seconds, situation, slowdownExpired)) this.resetPassPlanning();
     let speedLimit = situation.speedLimit;
-    const actionReady = this.cutIn?.prepareAction(seconds, situation) ?? true;
+    const actionReady = (this.cutIn?.prepareAction(seconds, situation) ?? true) || attack;
     if (situation.pass && actionReady) {
       const minimumKmh = this.cutIn?.minimumManeuverKmh ?? OPEN_WORLD_LANE_CHANGE_MIN_KMH;
       if (this.laneChange.tryStart(situation.pass.direction, undefined, minimumKmh)) {
@@ -396,7 +458,7 @@ export class TrafficCar {
     }
   }
 
-  private assessTraffic(seconds: number, player: TrafficPlayerState, passNow = false): TrafficSituation {
+  private assessTraffic(seconds: number, player: TrafficPlayerState, passNow = false, attack = false): TrafficSituation {
     if (!this.hasPlayerAhead(player)) {
       this.resetPassPlanning();
       return {};
@@ -425,7 +487,7 @@ export class TrafficCar {
       const tolerance = TRAFFIC_SPEED_TOLERANCE_KMH / KMH_PER_MPS * PIXELS_PER_METER;
       return { speedLimit: laneSpeed + tolerance * 2 };
     }
-    if (this.cutInPhase !== 'observing' && this.cutInPhase !== 'waiting'
+    if (!attack && this.cutInPhase !== 'observing' && this.cutInPhase !== 'waiting'
       && !this.wantsToPass(player) && closingSpeed === 0 && !player.braking) {
       this.resetPassPlanning();
       return {};
@@ -468,7 +530,7 @@ export class TrafficCar {
     // Двойной маршрут полезен, если одинарный выводит за следующую медленную машину.
     available.sort((a, b) => Number(this.laneObstructedAfterPass(a)) - Number(this.laneObstructedAfterPass(b))
       || a.lanes - b.lanes);
-    const eligible = available.filter(plan => passNow || this.cutInPhase === 'observing'
+    const eligible = available.filter(plan => attack || passNow || this.cutInPhase === 'observing'
       || this.cutInPhase === 'waiting' || gap <= plan.startGap);
     if (eligible.length === 0) return {};
     for (const plan of eligible) {
@@ -703,7 +765,8 @@ export class TrafficCar {
 
   private spawn(x: number): void {
     const sprite = this.civilian?.sprite ?? 'rival-red';
-    const length = getCarSize(this.scene, sprite).width;
+    const skin = this.civilian?.skin ?? sprite;
+    const length = getCarSize(this.scene, skin).width;
     const preferredLane = this.spawnLane ?? Phaser.Math.Between(0, ROAD_LANE_COUNT - 1);
     const lanes = Array.from({ length: ROAD_LANE_COUNT }, (_, index) => (preferredLane + index) % ROAD_LANE_COUNT);
     const laneIndex = lanes.find(lane => this.vehicles.every(vehicle =>
@@ -719,7 +782,7 @@ export class TrafficCar {
     this.brakes = new Brakes();
     this.car = new PlayerCar(
       this.scene, x, GAME_VIEW_HEIGHT / 2,
-      this.brakes, OPEN_WORLD_MOVEMENT_SCALE, sprite
+      this.brakes, OPEN_WORLD_MOVEMENT_SCALE, skin
     );
     const { maxKmh, accelerationMultiplier, shiftSeconds, ...drivetrain } = TRAFFIC_CAR_PROFILES[sprite];
     this.performance = {

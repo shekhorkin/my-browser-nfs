@@ -27,9 +27,14 @@ export class OpenWorldRace {
 
   constructor(
     readonly opponent: TrafficCar,
-    private obstacles: { car: TrafficCar; body: TrafficCar['body'] }[]
+    private obstacles: { car: TrafficCar; body: TrafficCar['body'] }[],
+    private readonly rollingStartMaximumKmh?: number,
   ) {
     opponent.beginPreparation();
+    if (rollingStartMaximumKmh !== undefined) {
+      this.phase = 'racing';
+      opponent.startRace(rollingStartMaximumKmh);
+    }
   }
 
   get allowSpawning(): boolean {
@@ -51,13 +56,18 @@ export class OpenWorldRace {
     return this.phase === 'finished' && this.resultRemaining === 0;
   }
 
+  get remainingRaceSeconds(): number {
+    return this.raceRemaining;
+  }
+
   get message(): string {
     if (this.phase === 'clearing') return 'Обгоните машины впереди вместе с соперником';
     if (this.phase === 'staging') return `Наберите ${SETTINGS.startKmh} км/ч и выровняйтесь с соперником`;
     if (this.phase === 'countdown') return `${Math.ceil(this.countdownRemaining)}`;
     if (this.phase === 'racing') {
-      const start = this.raceRemaining > RULES.durationSeconds - RULES.startMessageSeconds ? 'Старт!\n' : '';
-      return `${start}Осталось: ${Math.ceil(this.raceRemaining)} с`;
+      const start = this.raceRemaining > RULES.durationSeconds - RULES.startMessageSeconds ? 'Старт!' : '';
+      if (this.rollingStartMaximumKmh !== undefined) return start;
+      return `${start ? start + '\n' : ''}Осталось: ${Math.ceil(this.raceRemaining)} с`;
     }
     if (this.result === 'false-start') return 'Фальстарт! Поражение';
     if (this.result === 'win') return 'Победа!';
@@ -74,7 +84,10 @@ export class OpenWorldRace {
     }
     if (this.phase === 'racing') {
       this.raceRemaining = Math.max(0, this.raceRemaining - seconds);
-      if (this.raceRemaining === 0) this.finish(player.x > rival.x ? 'win' : player.x < rival.x ? 'loss' : 'draw');
+      if (this.raceRemaining === 0) {
+        const lead = this.rollingStartMaximumKmh !== undefined ? frontGap : player.x - rival.x;
+        this.finish(lead > 0 ? 'win' : lead < 0 ? 'loss' : 'draw');
+      }
       return;
     }
     if (this.phase === 'countdown') {

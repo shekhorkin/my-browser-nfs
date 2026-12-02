@@ -1,8 +1,9 @@
-import starterNissanUrl from '../../assets/cars/starter-nissan.png';
+import starterNissanUrl from '../../assets/cars/Boss10.png';
 import challengerUrl from '../../assets/cars/player.png';
 import freeHatchbackUrl from '../../assets/cars/starter-free-hatchback.png';
 import budgetSedanUrl from '../../assets/cars/starter-budget-sedan.png';
 import budgetCoupeUrl from '../../assets/cars/starter-budget-coupe.png';
+import rustlabBossUrl from '../../assets/cars/RUSTLAB-boss.png';
 import type { CarPerformance } from './trafficCarBalance';
 
 export interface HoodSmokeOutlet {
@@ -155,6 +156,19 @@ export const PLAYER_CARS = {
     maxKmh: 185,
     accelerationMultiplier: 1.15,
     shiftSeconds: 0.3,
+  },
+  'boss-rustlab': {
+    ...BUDGET_DRIVETRAIN,
+    name: 'RUSTLAB',
+    image: rustlabBossUrl,
+    hoodSmokeOutlets: [
+      { xRatio: 0.45, yRatio: 0 },
+      { xRatio: 0.31, yRatio: -0.34 },
+      { xRatio: 0.31, yRatio: 0.34 },
+    ],
+    maxKmh: 135,
+    accelerationMultiplier: 0.8,
+    shiftSeconds: 0.4,
   },
 } as const satisfies Record<string, CarPerformance & {
   name: string; image: string; hoodSmokeOutlets: readonly HoodSmokeOutlet[];

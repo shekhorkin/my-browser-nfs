@@ -49,7 +49,8 @@ export class CutInResponse {
 
   constructor(
     scene: Phaser.Scene, private readonly car: PlayerCar,
-    private readonly laneChange: LaneChange, private readonly brakes: Brakes
+    private readonly laneChange: LaneChange, private readonly brakes: Brakes,
+    private readonly bossRace = false,
   ) {
     this.cutInMarker = scene.add.text(car.body.x, car.body.y, '😡', {
       resolution: GAME_RENDER_SCALE,
@@ -71,6 +72,7 @@ export class CutInResponse {
   }
 
   get desiredSpeedMultiplier(): number {
+    if (this.bossRace) return 1;
     if (this.currentPhase === 'passing') return this.passSpeedMultiplier;
     return this.currentPhase === 'chasing' || this.currentPhase === 'ready' || this.currentPhase === 'boost'
       ? TRAFFIC_CUT_IN_BOOST_SPEED_MULTIPLIER : 1;
@@ -83,7 +85,7 @@ export class CutInResponse {
   }
 
   get overtakeSpeedMultiplier(): number {
-    return this.currentPhase !== null ? TRAFFIC_CUT_IN_BOOST_SPEED_MULTIPLIER : 1;
+    return !this.bossRace && this.currentPhase !== null ? TRAFFIC_CUT_IN_BOOST_SPEED_MULTIPLIER : 1;
   }
 
   observe(seconds: number, player: TrafficPlayerState, observation: CutInObservation): boolean {
@@ -125,7 +127,7 @@ export class CutInResponse {
     const yieldForLane = this.currentPhase === 'waiting' && situation.blocked === true && !this.laneChange.isActive;
     // Различаем набор зазора до лидера и освобождение занятой соседней полосы.
     const maneuverSpeed = TRAFFIC_CUT_IN_MANEUVER_MIN_KMH / KMH_PER_MPS * PIXELS_PER_METER;
-    const creatingGap = this.currentPhase === 'waiting' && !this.laneChange.isActive
+    const creatingGap = !this.bossRace && this.currentPhase === 'waiting' && !this.laneChange.isActive
       && speedLimit !== undefined
       && (yieldForLane || situation.needsGap === true && this.car.currentSpeed >= maneuverSpeed);
     const unsafeClosing = this.currentPhase === 'waiting' && speedLimit !== undefined

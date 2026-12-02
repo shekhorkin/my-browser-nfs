@@ -399,9 +399,9 @@ export class PlayerCar {
   }
 
   // Трафик появляется уже на ходу; игрок по-прежнему начинает на нейтрали.
-  startDriving(speed: number): void {
+  startDriving(speed: number, preserveSpeedAboveLimit = false): void {
     if (this.engineBroken) return;
-    this.speed = Phaser.Math.Clamp(speed, 0, MAX_SPEED * this.gearSpeedMultiplier);
+    this.speed = preserveSpeedAboveLimit ? Math.max(0, speed) : Phaser.Math.Clamp(speed, 0, MAX_SPEED * this.gearSpeedMultiplier);
     this.gear = NEUTRAL_GEAR + 1;
     while (this.gear < this.lastGear && this.speed > this.getGearMaxSpeed()) this.gear += 1;
     this.shiftRemaining = 0;

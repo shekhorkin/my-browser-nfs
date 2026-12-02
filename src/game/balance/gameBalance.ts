@@ -287,11 +287,20 @@ export const CIVILIAN_TRAFFIC = {
   speedChangeMaxSeconds: 12,
   speedChangeChance: 0.5,
   speedChangeStepKmh: 20,
-  spawnMinSeconds: 3,
-  spawnMaxSeconds: 5,
+  spawnMinSeconds: 1,
+  spawnMaxSeconds: 2,
+  spawnRate: 2,
+  rearSpawnDistance: 16,
   spawnRetrySeconds: 1,
   spawnClearance: 180,
-  maxCars: 5,
+  startMaxCars: 2,
+  maxCars: 13,
+  progression: {
+    stepMeters: 3000,
+    maxSteps: 4,
+    spawnRatePerStep: 0.25,
+    carsPerStep: 2,
+  },
 } as const;
 // Грузовик с логотипом: случайный интервал между появлениями, в успешных спаунах обычного трафика.
 export const RARE_TRAFFIC_TRUCK = {
@@ -320,7 +329,7 @@ export const TRAFFIC_CRUISE_MAX_SECONDS = 7;
 export const TRAFFIC_SPEED_TOLERANCE_KMH = 1;
 export const TRAFFIC_SHIFT_UP_RATIO = 0.9;
 export const TRAFFIC_SHIFT_DOWN_RATIO = 0.8;
-export const TRAFFIC_OFFSCREEN_SECONDS = 5;
+export const TRAFFIC_OFFSCREEN_SECONDS = 0.5;
 // Первое появление внутри кадра, последующие — за правым краем (отступ в пикселях).
 export const TRAFFIC_INITIAL_SCREEN_RATIO = 0.85;
 export const TRAFFIC_SPAWN_AHEAD_DISTANCE = 180;
