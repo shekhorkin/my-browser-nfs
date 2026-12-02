@@ -15,7 +15,7 @@ import {
   GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE,
   LANE_SPACING, ROAD_ASPHALT_TOP, ROAD_ASPHALT_BOTTOM, REAR_END_IMPACT,
   ROAD_LANE_COUNT, OPEN_WORLD_MOVEMENT_SCALE, OPEN_WORLD_ROAD_BUFFER_TILES, WORKSHOP_DEPARTURE, WORKSHOP_CAMERA,
-  MISSION_COINS, TIMED_DISTANCE_MISSION, MISSION_FINISH_LINE, SPEED_BUFF, CASH_COINS,
+  MISSION_COINS, TIMED_DISTANCE_MISSION, TIME_ATTACK_INTRO, MISSION_FINISH_LINE, SPEED_BUFF, CASH_COINS,
   OPEN_WORLD_DOUBLE_LANE_CHANGE_HOLD_SECONDS,
   OPEN_WORLD_LAUNCH_TUTORIAL, OPEN_WORLD_LANE_TUTORIAL, OPEN_WORLD_CHALLENGE_TUTORIAL,
   OPEN_WORLD_RACE_CHALLENGE_DISTANCE, OPEN_WORLD_RACE_CHALLENGE_SECONDS, OPEN_WORLD_RACE_REWARD_DOLLARS,
@@ -96,6 +96,7 @@ export class OpenWorldScene extends Phaser.Scene {
   private coinGlow?: Phaser.GameObjects.Graphics;
   private coinGlowElapsed = 0;
   private timedMission: { finishX: number; remainingSeconds: number } | null = null;
+  private timeAttackIntro: { elapsed: number; baseZoom: number } | null = null;
   private timedMissionPanel?: Phaser.GameObjects.Container;
   private timedMissionText?: Phaser.GameObjects.Text;
   private missionDistancePanel?: Phaser.GameObjects.Container;
@@ -465,7 +466,8 @@ export class OpenWorldScene extends Phaser.Scene {
     do {
       // Старт и финиш могут попасть внутрь кадра: движение до и после них считаем отдельно.
       const seconds = Math.min(remaining, this.race?.secondsToBoundary ?? remaining,
-        this.speedBuffRemaining > 0 ? this.speedBuffRemaining : remaining);
+        this.timeAttackIntro ? TIME_ATTACK_INTRO.durationSeconds - this.timeAttackIntro.elapsed : remaining,
+        !this.timeAttackIntro && this.speedBuffRemaining > 0 ? this.speedBuffRemaining : remaining);
       this.updateWorld(seconds, nextShiftUp, nextShiftDown);
       remaining -= seconds;
       nextShiftUp = nextShiftDown = false;
@@ -475,6 +477,14 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private updateWorld(seconds: number, shiftUp: boolean, shiftDown: boolean): void {
+    if (this.timeAttackIntro) {
+      this.updateTimeAttackIntro(seconds, shiftUp, shiftDown);
+    } else {
+      this.stepWorld(seconds, shiftUp, shiftDown);
+    }
+  }
+
+  private stepWorld(seconds: number, shiftUp: boolean, shiftDown: boolean): void {
     if (this.workshopDeparture !== 'driving') {
       seconds = this.updateWorkshopDeparture(seconds);
       if (seconds <= 0) return;
@@ -671,15 +681,9 @@ export class OpenWorldScene extends Phaser.Scene {
       this.coinGlowElapsed += seconds;
       this.coinGlow.setAlpha(0.75 + 0.25 * Math.sin(this.coinGlowElapsed * SPEED_BUFF.pulseHz * Math.PI * 2));
     }
-    this.coinFlashes = this.coinFlashes.filter(flash => {
-      flash.elapsed += seconds;
-      const progress = Math.min(1, flash.elapsed / MISSION_COINS.flashSeconds);
-      const size = flash.diameter * (1 + progress * MISSION_COINS.flashGrowth);
-      flash.image.setDisplaySize(size, size).setAlpha(1 - progress);
-      if (progress === 1) flash.image.destroy();
-      return progress < 1;
-    });
+    this.updateCoinFlashes(seconds);
     if (!this.player.isEngineBroken) this.updateBuffCoin(seconds, playerBefore);
+    if (this.timeAttackIntro) return;
     if (this.laneTutorial || this.challengeTutorial || this.crashTutorial || this.race) return;
     const beforeFront = getCarFrontX(playerBefore);
     const afterFront = getCarFrontX(this.getPlayerTrafficState());
@@ -696,12 +700,7 @@ export class OpenWorldScene extends Phaser.Scene {
         this.playCoinPickup(coin);
         if (coin.type.texture === 'mission-timed-coin') {
           this.coinNoticeRemaining = 0;
-          const pickupFront = beforeFront + (afterFront - beforeFront) * pickupTime;
-          const finishX = pickupFront + TIMED_DISTANCE_MISSION.distanceMeters * PIXELS_PER_METER * OPEN_WORLD_MOVEMENT_SCALE;
-          this.timedMission = { finishX, remainingSeconds: TIMED_DISTANCE_MISSION.durationSeconds };
-          this.createMissionFinishLine(finishX);
-          // До касания монеты движение и время не относятся к заданию.
-          this.updateTimedMission(seconds * (1 - pickupTime), pickupFront, afterFront);
+          this.beginTimeAttackIntro();
         }
       } else if (coin.image.x + coin.diameter / 2 >= this.cameras.main.scrollX) {
         return;
@@ -719,6 +718,63 @@ export class OpenWorldScene extends Phaser.Scene {
     const type = MISSION_COIN_TYPES[this.nextCoinType];
     this.missionCoin = this.spawnRoadCoin(type, MISSION_COINS.diameter);
     if (this.missionCoin) this.nextCoinType = (this.nextCoinType + 1) % MISSION_COIN_TYPES.length;
+  }
+
+  private updateCoinFlashes(seconds: number): void {
+    this.coinFlashes = this.coinFlashes.filter(flash => {
+      flash.elapsed += seconds;
+      const progress = Math.min(1, flash.elapsed / MISSION_COINS.flashSeconds);
+      const size = flash.diameter * (1 + progress * MISSION_COINS.flashGrowth);
+      flash.image.setDisplaySize(size, size).setAlpha(1 - progress);
+      if (progress === 1) flash.image.destroy();
+      return progress < 1;
+    });
+  }
+
+  private beginTimeAttackIntro(): void {
+    this.timeAttackIntro = { elapsed: 0, baseZoom: this.cameraZoom };
+    this.cameras.main.shakeEffect.reset();
+    this.startText?.setText('TIME ATTACK').setAlpha(0).setVisible(true);
+  }
+
+  private updateTimeAttackIntro(seconds: number, shiftUp: boolean, shiftDown: boolean): void {
+    const intro = this.timeAttackIntro;
+    if (!intro) return;
+    const { durationSeconds, zoomIncrease, minimumTimeScale } = TIME_ATTACK_INTRO;
+    // Интеграл замедления даёт симуляции одинаковое время при любой частоте кадров.
+    const worldTime = (elapsed: number): number => {
+      const t = elapsed / durationSeconds;
+      return elapsed - (1 - minimumTimeScale) * durationSeconds
+        * (t / 2 - Math.sin(2 * Math.PI * t) / (4 * Math.PI));
+    };
+    const elapsed = Math.min(durationSeconds, intro.elapsed + seconds);
+    const worldSeconds = worldTime(elapsed) - worldTime(intro.elapsed);
+    intro.elapsed = elapsed;
+    this.cameraZoom = intro.baseZoom;
+    const firstStep = this.speedBuffRemaining > 0 ? Math.min(worldSeconds, this.speedBuffRemaining) : worldSeconds;
+    this.stepWorld(firstStep, shiftUp, shiftDown);
+    if (firstStep < worldSeconds) this.stepWorld(worldSeconds - firstStep, false, false);
+    intro.baseZoom = this.cameraZoom;
+
+    const finished = elapsed === durationSeconds;
+    const intensity = finished ? 0 : Math.sin(Math.PI * elapsed / durationSeconds) ** 2;
+    const camera = this.cameras.main;
+    const screenX = (this.player.body.x - camera.scrollX) * intro.baseZoom;
+    const centerY = camera.scrollY + GAME_VIEW_HEIGHT / (2 * intro.baseZoom);
+    this.cameraZoom = intro.baseZoom * (1 + zoomIncrease * intensity);
+    camera.setZoom(GAME_RENDER_SCALE * this.cameraZoom);
+    camera.scrollX = this.player.body.x - screenX / this.cameraZoom;
+    camera.scrollY = centerY - GAME_VIEW_HEIGHT / (2 * this.cameraZoom);
+    this.hud?.setScale(1 / this.cameraZoom);
+    this.startText?.setAlpha(Math.min(1, intensity * 3)).setVisible(!finished);
+    if (finished) {
+      this.timeAttackIntro = null;
+      if (this.player.isEngineBroken) return;
+      const finishX = getCarFrontX(this.getPlayerTrafficState())
+        + TIMED_DISTANCE_MISSION.distanceMeters * PIXELS_PER_METER * OPEN_WORLD_MOVEMENT_SCALE;
+      this.timedMission = { finishX, remainingSeconds: TIMED_DISTANCE_MISSION.durationSeconds };
+      this.createMissionFinishLine(finishX);
+    }
   }
 
   private updateBuffCoin(seconds: number, playerBefore: TrafficPlayerState): void {
@@ -843,6 +899,8 @@ export class OpenWorldScene extends Phaser.Scene {
     this.coinNoticeRemaining = 0;
     this.timedMission = null;
     this.speedBuffRemaining = 0;
+    this.timeAttackIntro = null;
+    this.startText?.setVisible(false);
     this.player?.setSpeedBuff(false);
     this.coinGlow?.destroy();
     this.coinGlow = undefined;
@@ -1982,7 +2040,8 @@ export class OpenWorldScene extends Phaser.Scene {
 
   private updateRoadFocusDot(): void {
     if (this.roadFocusDot) {
-      this.roadFocusDot.hidden = this.isPaused || this.workshopDeparture !== 'driving' || this.tripStartElapsed !== null;
+      this.roadFocusDot.hidden = this.isPaused || this.workshopDeparture !== 'driving'
+        || this.tripStartElapsed !== null || this.timeAttackIntro !== null;
     }
   }
 

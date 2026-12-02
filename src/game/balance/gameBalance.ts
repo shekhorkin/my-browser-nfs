@@ -85,9 +85,9 @@ export const OPEN_WORLD_MOVEMENT_SCALE = 3.5;
 export const MISSION_COINS = {
   diameter: 52,
   pickupRadiusRatio: 0.4,
-  firstSpawnSeconds: 12,
-  spawnMinSeconds: 12,
-  spawnMaxSeconds: 18,
+  firstSpawnSeconds: 8,
+  spawnMinSeconds: 8,
+  spawnMaxSeconds: 12,
   retrySeconds: 0.5,
   screenMargin: 80,
   trafficClearance: 160,
@@ -113,6 +113,11 @@ export const TIMED_DISTANCE_MISSION = {
   distanceMeters: 500,
   durationSeconds: 20,
   rewardDollars: 100,
+} as const;
+export const TIME_ATTACK_INTRO = {
+  durationSeconds: 2,
+  zoomIncrease: 0.15,
+  minimumTimeScale: 1 / 3,
 } as const;
 export const SPEED_BUFF = {
   firstSpawnSeconds: 2,
