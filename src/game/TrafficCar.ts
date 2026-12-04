@@ -113,7 +113,7 @@ export class TrafficCar {
     return this.crashSpeed !== null;
   }
 
-  brakeAfterCrash(maximumX: number, playerSpeedX: number): void {
+  brakeAfterCrash(maximumX: number, leaderSpeedX: number): void {
     this.body.x = Math.min(this.body.x, maximumX);
     const speed = this.crashSpeed ?? this.tutorialSpeed ?? this.car.currentSpeed;
     if (this.crashSpeed === null) {
@@ -122,7 +122,7 @@ export class TrafficCar {
       this.cutIn = undefined;
       this.refusedChallenge = true;
     }
-    this.crashSpeed = Math.max(0, Math.min(speed, playerSpeedX / OPEN_WORLD_MOVEMENT_SCALE));
+    this.crashSpeed = Math.max(0, Math.min(speed, leaderSpeedX / OPEN_WORLD_MOVEMENT_SCALE));
     this.isBraking = this.crashSpeed > 0;
   }
 

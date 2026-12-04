@@ -663,6 +663,7 @@ export class OpenWorldScene extends Phaser.Scene {
       if (this.bossApproach) this.endBossApproach(false);
       this.updateCamera(0);
     }
+    this.resolveTrafficRearEnds(trafficBefore);
     if (buffWasActive && (!bossCinematicWasActive || this.player.isEngineBroken)) this.updateSpeedBuff(seconds);
     if (!bossCinematicWasActive) racingBoss?.advanceBossBuff(seconds);
     this.tripSeconds += seconds;
@@ -1476,6 +1477,35 @@ export class OpenWorldScene extends Phaser.Scene {
       this.player.currentSpeed * OPEN_WORLD_MOVEMENT_SCALE);
     this.blockedLaneDirection = this.laneHoldDirection;
     this.cameras.main.shake(SIDE_IMPACT.cameraSeconds * 1000, SIDE_IMPACT.cameraIntensity, true);
+  }
+
+  private resolveTrafficRearEnds(
+    before: { car: TrafficCar; body: Phaser.GameObjects.Image; state: TrafficPlayerState }[]
+  ): void {
+    const traffic = before.filter(({ car, body }) => car.isCivilian && car.body === body
+      && car !== this.race?.opponent && car !== this.bossApproach?.car
+      && car !== this.challengeTutorial?.opponent && !this.laneTutorial?.cars.includes(car))
+      .sort((a, b) => b.state.x - a.state.x);
+    // Сначала ограничиваем передние машины: следующие упираются в их фактические бамперы.
+    for (let i = 1; i < traffic.length; i++) {
+      const follower = traffic[i];
+      const after = follower.car.state;
+      const travel = after.x - follower.state.x;
+      if (travel <= 0) continue;
+      let maximumX = Infinity;
+      let leaderSpeed = 0;
+      for (let j = i - 1; j >= 0; j--) {
+        const leader = traffic[j];
+        const ahead = leader.car.state;
+        if (travel <= ahead.x - leader.state.x) continue;
+        const limit = getRearEndPositionLimit(follower.state, after, leader.state, ahead);
+        if (limit !== null && limit < maximumX) {
+          maximumX = limit;
+          leaderSpeed = ahead.speedX;
+        }
+      }
+      if (maximumX < Infinity) follower.car.brakeAfterCrash(maximumX, leaderSpeed);
+    }
   }
 
   private resolveRearEndContacts(
