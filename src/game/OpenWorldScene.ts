@@ -10,7 +10,8 @@ import { getMissionCoinPickupTime } from './missionCoinPickup';
 import { playerProgress, selectStarterCar, repairSelectedCar } from './playerProgress';
 import { PLAYER_CARS, STARTER_CAR_IDS } from './balance/playerCarBalance';
 import { OpenWorldRace, getCarFrontX, isRaceAlignmentReady } from './OpenWorldRace';
-import { getRearEndPositionLimit, getRearEndImpact, isRearEndContact, getRearEndCorners, getSideContact } from './rearEndCollision';
+import { getRearEndPositionLimit, getRearEndImpact, isRearEndContact, getRearEndCorners, getSideContact,
+  isHitFromBehind, areCarsSeparated } from './rearEndCollision';
 import { preloadCars, TRAFFIC_SPRITES, getCarSize, setCarSprite, RARE_TRUCK_SPRITE } from './carSprites';
 import {
   GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE,
@@ -175,6 +176,7 @@ export class OpenWorldScene extends Phaser.Scene {
   private cameraDriftStrength = 0;
   private cameraShift: { elapsed: number; amplitude: number } | null = null;
   private readonly rearEndContacts = new Set<Phaser.GameObjects.Image>();
+  private readonly hitsFromBehind = new WeakSet<Phaser.GameObjects.Image>();
   private readonly collisionShakes = new Map<Phaser.GameObjects.Image, {
     elapsed: number; seconds: number; amplitude: number; originX: number; originY: number;
   }>();
@@ -671,6 +673,15 @@ export class OpenWorldScene extends Phaser.Scene {
     this.player.updateExhaust(seconds);
     this.player.updateEngineSmoke(seconds);
     this.traffic = this.traffic.filter(car => {
+      if (car.isStoppingAfterCrash) {
+        const left = this.cameras.main.scrollX;
+        const bounds = getRearEndCorners(car.state);
+        if (bounds.every(p => p.x < left) || bounds.every(p => p.x > left + this.viewWidth)) {
+          car.destroy();
+          return false;
+        }
+        return true;
+      }
       if (this.laneTutorial?.cars.includes(car) || car === this.challengeTutorial?.opponent
         || car === this.race?.opponent || !car.hasExpired || !car.isCivilian && !preparing) return true;
       car.destroy();
@@ -1477,6 +1488,29 @@ export class OpenWorldScene extends Phaser.Scene {
       // Возрождение бота за экраном не является движением через игрока.
       if (car.body !== body) continue;
       const botAfter = car.state;
+      const closingFromBehind = state.x < playerBefore.x && botAfter.x > state.x
+        && botAfter.x - state.x > playerAfter.x - playerBefore.x;
+      const opponent = car === this.race?.opponent || car === this.bossApproach?.car;
+      if (closingFromBehind && !this.laneTutorial && !this.challengeTutorial && !this.isTutorialRace && !opponent) {
+        const limit = getRearEndPositionLimit(state, botAfter, playerBefore, playerAfter);
+        if (limit !== null) {
+          if (!car.isStoppingAfterCrash) {
+            const { cameraSeconds, cameraIntensity } = REAR_END_IMPACT.light;
+            this.cameras.main.shake(cameraSeconds * 1000, cameraIntensity, true);
+          }
+          car.brakeAfterCrash(limit, playerAfter.speedX);
+          continue;
+        }
+      }
+      if (this.hitsFromBehind.has(body) && areCarsSeparated(playerBefore, state, REAR_END_IMPACT.contactReleaseGap)) {
+        this.hitsFromBehind.delete(body);
+      }
+      if (opponent && !this.laneTutorial && !this.challengeTutorial && !this.isTutorialRace && !this.hitsFromBehind.has(body)
+        && isHitFromBehind(playerBefore, playerAfter, state, botAfter)) {
+        this.hitsFromBehind.add(body);
+        const { cameraSeconds, cameraIntensity } = REAR_END_IMPACT.light;
+        this.cameras.main.shake(cameraSeconds * 1000, cameraIntensity, true);
+      }
       const maximumX = getRearEndPositionLimit(playerBefore, playerAfter, state, botAfter);
       if (maximumX === null) continue;
       if (!this.rearEndContacts.has(body)) {

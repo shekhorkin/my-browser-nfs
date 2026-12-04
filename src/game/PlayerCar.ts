@@ -255,7 +255,7 @@ export class PlayerCar {
     this.markerLightsDuration = count * CAR_MARKER_LIGHTS.blinkSeconds * 2;
   }
 
-  private setMarkerLights(enabled: boolean): void {
+  setMarkerLights(enabled: boolean): void {
     this.markerLightsEnabled = enabled;
     this.markerLightsElapsed = 0;
     this.markerLightsDuration = null;

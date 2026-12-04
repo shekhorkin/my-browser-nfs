@@ -206,6 +206,19 @@ export function getSideContact(
   return { time: contact.time, y, angle, normalY: contact.normal.y };
 }
 
+export function isHitFromBehind(
+  playerBefore: CarPose, playerAfter: CarPose, botBefore: CarPose, botAfter: CarPose
+): boolean {
+  const botTravel = botAfter.x - botBefore.x;
+  if (botBefore.x >= playerBefore.x || botTravel <= 0 || botTravel <= playerAfter.x - playerBefore.x) return false;
+  const contact = sweepContact(botBefore, botAfter, playerBefore, playerAfter);
+  return contact !== null && contact.normal.x >= Math.abs(contact.normal.y) - CONTACT_EPSILON;
+}
+
+export function areCarsSeparated(player: CarPose, bot: CarPose, releaseGap: number): boolean {
+  return getSeparation(getBox(player), getBox(bot)).gap > releaseGap;
+}
+
 export function getRearEndPositionLimit(
   playerBefore: CarPose, playerAfter: CarPose, botBefore: CarPose, botAfter: CarPose
 ): number | null {

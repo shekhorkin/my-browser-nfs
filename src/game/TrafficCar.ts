@@ -84,6 +84,7 @@ export class TrafficCar {
   private vehicles: readonly TrafficPlayerState[] = [];
   private leaderIndex = -1;
   private isBraking = false;
+  private crashSpeed: number | null = null;
   private cutIn?: CutInResponse;
   private refusedChallenge = false;
   private performance!: CarPerformance;
@@ -106,6 +107,23 @@ export class TrafficCar {
 
   get isCivilian(): boolean {
     return this.civilian !== undefined;
+  }
+
+  get isStoppingAfterCrash(): boolean {
+    return this.crashSpeed !== null;
+  }
+
+  brakeAfterCrash(maximumX: number, playerSpeedX: number): void {
+    this.body.x = Math.min(this.body.x, maximumX);
+    const speed = this.crashSpeed ?? this.tutorialSpeed ?? this.car.currentSpeed;
+    if (this.crashSpeed === null) {
+      this.car.setMarkerLights(true);
+      this.cutIn?.destroy();
+      this.cutIn = undefined;
+      this.refusedChallenge = true;
+    }
+    this.crashSpeed = Math.max(0, Math.min(speed, playerSpeedX / OPEN_WORLD_MOVEMENT_SCALE));
+    this.isBraking = this.crashSpeed > 0;
   }
 
   get hasExpired(): boolean {
@@ -305,7 +323,7 @@ export class TrafficCar {
 
   get state(): TrafficPlayerState {
     return {
-      x: this.body.x, y: this.body.y, speedX: (this.tutorialSpeed ?? this.car.currentSpeed) * OPEN_WORLD_MOVEMENT_SCALE,
+      x: this.body.x, y: this.body.y, speedX: (this.crashSpeed ?? this.tutorialSpeed ?? this.car.currentSpeed) * OPEN_WORLD_MOVEMENT_SCALE,
       length: this.body.displayWidth, width: this.body.displayHeight, angle: this.body.angle,
       occupiedLanes: this.laneChange.occupiedLanes, braking: this.isBraking,
       brakeMultiplier: this.brakes.forceMultiplier,
@@ -316,6 +334,14 @@ export class TrafficCar {
     seconds: number, cameraLeft: number, screenWidth: number, player: TrafficPlayerState,
     others: readonly TrafficPlayerState[] = [], allowRespawn = true
   ): void {
+    if (this.crashSpeed !== null) {
+      const movement = coast(this.crashSpeed, seconds, OPEN_WORLD_BRAKE_FORCE + OPEN_WORLD_FRICTION);
+      this.crashSpeed = movement.speed;
+      this.isBraking = movement.speed > 0;
+      this.body.x += movement.distance * OPEN_WORLD_MOVEMENT_SCALE;
+      this.car.updateMarkerLights(seconds);
+      return;
+    }
     if (this.tutorialSpeed !== null) {
       let distance = this.tutorialSpeed * seconds;
       if (this.tutorialBrake) {
