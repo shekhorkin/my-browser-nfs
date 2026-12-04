@@ -6,6 +6,7 @@ import {
   OPEN_WORLD_LANE_CHANGE_MIN_SECONDS, OPEN_WORLD_LANE_CHANGE_MAX_SECONDS,
   OPEN_WORLD_LANE_CHANGE_MIN_SPEED, OPEN_WORLD_LANE_CHANGE_MAX_ANGLE,
   OPEN_WORLD_LANE_CHANGE_MIN_ANGLE, OPEN_WORLD_LANE_CHANGE_STRAIGHTEN_SPEED,
+  SIDE_IMPACT,
 } from './balance/gameBalance';
 
 export class LaneChange {
@@ -19,6 +20,7 @@ export class LaneChange {
   private peakAngle = 0;
   private extensionSeconds = 0;
   private extensionDistance = 0;
+  private collisionReturn: { contactAngle: number; forwardSpeed: number; maxAngle: number } | null = null;
 
   constructor(
     private readonly car: PlayerCar, private readonly screenHeight: number,
@@ -49,6 +51,38 @@ export class LaneChange {
 
   get remainingSeconds(): number {
     return Math.max(0, this.duration - this.elapsed);
+  }
+
+  get collisionReturnLane(): number | null {
+    if (!this.isActive || this.collisionReturn !== null) return null;
+    return this.extensionSeconds > 0 ? this.fromLane + Math.sign(this.laneIndex - this.fromLane) : this.fromLane;
+  }
+
+  returnToLane(lane: number, y: number, angle: number, normalY: number, forwardSpeed: number): void {
+    // The contact normal points toward the bot. Pick a lane on the player's side.
+    while ((this.getLaneY(lane) - y) * normalY >= 0) {
+      const next = lane - Math.sign(normalY);
+      if (next < 0 || next >= ROAD_LANE_COUNT) break;
+      lane = next;
+    }
+    this.fromLane = this.laneIndex;
+    this.laneIndex = lane;
+    this.fromY = y;
+    this.toY = this.getLaneY(lane);
+    const depth = Math.min(1, Math.abs(this.toY - y) / LANE_SPACING);
+    this.duration = (SIDE_IMPACT.returnMinSeconds + depth * (SIDE_IMPACT.returnMaxSeconds - SIDE_IMPACT.returnMinSeconds))
+      * SIDE_IMPACT.returnDurationMultiplier;
+    this.elapsed = 0;
+    this.minimumSpeed = 0;
+    this.extensionSeconds = 0;
+    this.extensionDistance = 0;
+    this.collisionReturn = {
+      contactAngle: angle,
+      forwardSpeed,
+      maxAngle: Math.max(Math.abs(angle), this.getAngle(this.car.currentSpeed)),
+    };
+    this.car.body.y = y;
+    this.car.body.setAngle(angle);
   }
 
   // Прогноз использует ту же траекторию, что и фактическое перестроение.
@@ -95,11 +129,12 @@ export class LaneChange {
     this.elapsed = 0;
     this.extensionSeconds = 0;
     this.extensionDistance = 0;
+    this.collisionReturn = null;
     return true;
   }
 
   tryExtend(direction: -1 | 1): boolean {
-    if (!this.isActive || this.extensionSeconds > 0 || this.elapsed >= this.duration / 2
+    if (!this.isActive || this.collisionReturn !== null || this.extensionSeconds > 0 || this.elapsed >= this.duration / 2
       || direction !== Math.sign(this.laneIndex - this.fromLane)) return false;
     const nextLane = Phaser.Math.Clamp(this.laneIndex + direction, 0, ROAD_LANE_COUNT - 1);
     if (nextLane === this.laneIndex) return false;
@@ -146,6 +181,21 @@ export class LaneChange {
   }
 
   private poseAt(seconds: number): { y: number; angle: number } {
+    if (this.collisionReturn) {
+      if (seconds >= this.duration) return { y: this.toY, angle: 0 };
+      const { contactAngle, forwardSpeed, maxAngle } = this.collisionReturn;
+      const progress = seconds / this.duration;
+      const displacement = this.toY - this.fromY;
+      // Кривая пятой степени даёт нулевую боковую скорость и ускорение на обоих концах.
+      const eased = progress ** 3 * (10 + progress * (-15 + 6 * progress));
+      const lateralSpeed = 30 * progress ** 2 * (1 - progress) ** 2 * displacement / this.duration;
+      const direction = forwardSpeed < 0 ? -1 : 1;
+      const heading = Math.atan2(lateralSpeed * direction, Math.abs(forwardSpeed)) * 180 / Math.PI;
+      const blendProgress = Math.min(1, progress / SIDE_IMPACT.returnAngleBlendFraction);
+      const blend = blendProgress ** 2 * (3 - 2 * blendProgress);
+      const angle = contactAngle + (Phaser.Math.Clamp(heading, -maxAngle, maxAngle) - contactAngle) * blend;
+      return { y: this.fromY + displacement * eased, angle };
+    }
     const originalDuration = this.duration - this.extensionSeconds;
     const originalToY = this.toY - this.extensionDistance;
     const middleSeconds = originalDuration / 2;

@@ -183,6 +183,11 @@ export class TrafficCar {
     this.car.startDriving(this.tutorialSpeed, true);
   }
 
+  slowFromSideContact(speedLoss: number): void {
+    if (this.tutorialSpeed !== null) this.tutorialSpeed = Math.max(0, this.tutorialSpeed - speedLoss);
+    this.car.slowFromSideContact(speedLoss);
+  }
+
   endEncounterDrive(): void {
     this.setTutorialSpeed(null);
     this.targetSpeed = this.cruiseMaxKmh / KMH_PER_MPS * PIXELS_PER_METER;

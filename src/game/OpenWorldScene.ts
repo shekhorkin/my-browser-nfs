@@ -10,11 +10,11 @@ import { getMissionCoinPickupTime } from './missionCoinPickup';
 import { playerProgress, selectStarterCar, repairSelectedCar } from './playerProgress';
 import { PLAYER_CARS, STARTER_CAR_IDS } from './balance/playerCarBalance';
 import { OpenWorldRace, getCarFrontX, isRaceAlignmentReady } from './OpenWorldRace';
-import { getRearEndPositionLimit, getRearEndImpact, isRearEndContact, getRearEndCorners } from './rearEndCollision';
+import { getRearEndPositionLimit, getRearEndImpact, isRearEndContact, getRearEndCorners, getSideContact } from './rearEndCollision';
 import { preloadCars, TRAFFIC_SPRITES, getCarSize, setCarSprite, RARE_TRUCK_SPRITE } from './carSprites';
 import {
   GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE,
-  LANE_SPACING, ROAD_ASPHALT_TOP, ROAD_ASPHALT_BOTTOM, REAR_END_IMPACT,
+  LANE_SPACING, ROAD_ASPHALT_TOP, ROAD_ASPHALT_BOTTOM, REAR_END_IMPACT, SIDE_IMPACT,
   ROAD_LANE_COUNT, OPEN_WORLD_MOVEMENT_SCALE, OPEN_WORLD_ROAD_BUFFER_TILES, WORKSHOP_DEPARTURE, WORKSHOP_CAMERA,
   MISSION_COINS, TIMED_DISTANCE_MISSION, TIME_ATTACK_INTRO, MISSION_FINISH_LINE, SPEED_BUFF, CASH_COINS,
   OPEN_WORLD_DOUBLE_LANE_CHANGE_HOLD_SECONDS,
@@ -147,6 +147,7 @@ export class OpenWorldScene extends Phaser.Scene {
   private isPaused = false;
   private laneHoldDirection: -1 | 1 | null = null;
   private laneHoldSeconds = 0;
+  private blockedLaneDirection: -1 | 1 | null = null;
   private tileWidth = 0;
   private roadTiles: Phaser.GameObjects.Image[][] = [];
   private workshopDeparture: 'waiting' | 'exiting' | 'driving' = 'waiting';
@@ -256,6 +257,7 @@ export class OpenWorldScene extends Phaser.Scene {
     }
     this.laneHoldDirection = null;
     this.laneHoldSeconds = 0;
+    this.blockedLaneDirection = null;
     this.cameras.main.setScroll(0, 0);
 
     this.createRoad();
@@ -585,8 +587,9 @@ export class OpenWorldScene extends Phaser.Scene {
     if (laneDirection !== this.laneHoldDirection) {
       this.laneHoldDirection = laneDirection;
       this.laneHoldSeconds = 0;
+      this.blockedLaneDirection = null;
     }
-    if (laneDirection !== null) {
+    if (laneDirection !== null && laneDirection !== this.blockedLaneDirection) {
       this.laneHoldSeconds += seconds;
       if (!this.laneChange.isActive) this.laneChange.tryStart(laneDirection);
       if ((!this.laneTutorial || this.laneTutorial.cars.length === 2)
@@ -600,6 +603,7 @@ export class OpenWorldScene extends Phaser.Scene {
     }
     // Состояние в начале кадра: трафик начинает свой расчёт с того же момента времени.
     const trafficPlayer = this.getPlayerTrafficState();
+    const collisionReturnLane = this.laneChange.collisionReturnLane;
     if (this.bossApproach) {
       this.player.body.x += trafficPlayer.speedX * seconds;
     } else {
@@ -650,6 +654,9 @@ export class OpenWorldScene extends Phaser.Scene {
       // Повторный спаун сразу занимает новое место и для следующей машины в этом кадре.
       if (car.body !== previousBody) trafficStates[index] = car.state;
     });
+    if (collisionReturnLane !== null && !this.laneTutorial && !this.challengeTutorial && !this.isTutorialRace) {
+      this.resolveSideContact(trafficPlayer, trafficBefore, collisionReturnLane);
+    }
     if (this.resolveRearEndContacts(trafficPlayer, trafficBefore)) {
       if (this.bossApproach) this.endBossApproach(false);
       this.updateCamera(0);
@@ -1436,6 +1443,28 @@ export class OpenWorldScene extends Phaser.Scene {
     return this.shiftHintShown
       ? `Нажми A в зелёной зоне, чтобы включить ${target} передачу.`
       : 'Разгоняйся, пока стрелка не попадёт в зелёную зону.';
+  }
+
+  private resolveSideContact(
+    playerBefore: TrafficPlayerState,
+    trafficBefore: { car: TrafficCar; body: Phaser.GameObjects.Image; state: TrafficPlayerState }[],
+    returnLane: number,
+  ): void {
+    const playerAfter = this.getPlayerTrafficState();
+    let first: { car: TrafficCar; contact: NonNullable<ReturnType<typeof getSideContact>> } | undefined;
+    for (const { car, body, state } of trafficBefore) {
+      if (car.body !== body) continue;
+      const contact = getSideContact(playerBefore, playerAfter, state, car.state);
+      if (contact && (!first || contact.time < first.contact.time)) first = { car, contact };
+    }
+    if (!first) return;
+    const speedLoss = Math.abs(this.player.currentSpeed) * SIDE_IMPACT.speedLossRatio;
+    this.player.slowFromSideContact(speedLoss);
+    first.car.slowFromSideContact(speedLoss * SIDE_IMPACT.botLossRatio);
+    this.laneChange.returnToLane(returnLane, first.contact.y, first.contact.angle, first.contact.normalY,
+      this.player.currentSpeed * OPEN_WORLD_MOVEMENT_SCALE);
+    this.blockedLaneDirection = this.laneHoldDirection;
+    this.cameras.main.shake(SIDE_IMPACT.cameraSeconds * 1000, SIDE_IMPACT.cameraIntensity, true);
   }
 
   private resolveRearEndContacts(

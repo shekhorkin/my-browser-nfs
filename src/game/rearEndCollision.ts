@@ -178,10 +178,9 @@ function sweepRotation(
 }
 
 // Возвращает предел X игрока в конце кадра только при ударе спереди в зад бота.
-export function getRearEndPositionLimit(
+function sweepContact(
   playerBefore: CarPose, playerAfter: CarPose, botBefore: CarPose, botAfter: CarPose
-): number | null {
-  if (playerAfter.x < playerBefore.x || playerBefore.x >= botBefore.x) return null;
+): Contact | null {
   const playerSweep = getSweptBounds(playerBefore, playerAfter);
   const botSweep = getSweptBounds(botBefore, botAfter);
   if (playerSweep.front < botSweep.rear || playerSweep.rear > botSweep.front
@@ -194,9 +193,24 @@ export function getRearEndPositionLimit(
     y: botAfter.y - botBefore.y - (playerAfter.y - playerBefore.y) };
   const rotating = Math.abs(playerAfter.angle - playerBefore.angle) > CONTACT_EPSILON
     || Math.abs(botAfter.angle - botBefore.angle) > CONTACT_EPSILON;
-  const contact = rotating ? sweepRotation(playerBefore, playerAfter, botBefore, botAfter, relativeMotion)
+  return rotating ? sweepRotation(playerBefore, playerAfter, botBefore, botAfter, relativeMotion)
     : sweepTranslation(playerStart, botStart, relativeMotion);
-  // Боковые удары пока не обрабатываем: нормаль заднего контакта направлена вправо.
+}
+
+export function getSideContact(
+  playerBefore: CarPose, playerAfter: CarPose, botBefore: CarPose, botAfter: CarPose
+): { time: number; y: number; angle: number; normalY: number } | null {
+  const contact = sweepContact(playerBefore, playerAfter, botBefore, botAfter);
+  if (!contact || Math.abs(contact.normal.y) <= Math.abs(contact.normal.x) + CONTACT_EPSILON) return null;
+  const { y, angle } = interpolate(playerBefore, playerAfter, contact.time);
+  return { time: contact.time, y, angle, normalY: contact.normal.y };
+}
+
+export function getRearEndPositionLimit(
+  playerBefore: CarPose, playerAfter: CarPose, botBefore: CarPose, botAfter: CarPose
+): number | null {
+  if (playerAfter.x < playerBefore.x || playerBefore.x >= botBefore.x) return null;
+  const contact = sweepContact(playerBefore, playerAfter, botBefore, botAfter);
   if (!contact || contact.normal.x < Math.abs(contact.normal.y) - CONTACT_EPSILON) return null;
   const position = getContactPosition(getBox(playerAfter), getBox(botAfter));
   if (position !== null) return position;

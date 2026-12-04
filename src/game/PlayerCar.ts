@@ -93,6 +93,10 @@ export class PlayerCar {
     this.speed = Math.min(this.speed, Math.max(0, maximumSpeed));
   }
 
+  slowFromSideContact(speedLoss: number): void {
+    this.speed = Math.sign(this.speed) * Math.max(0, Math.abs(this.speed) - speedLoss);
+  }
+
   get hasCollisionDamage(): boolean {
     return this.collisionDamaged;
   }

@@ -11,6 +11,17 @@ export const PIXELS_PER_METER = 6;
 export const CAR_LENGTH = 96;
 // Реакции на удар передом в зад: разница скоростей в км/ч, время в секундах,
 // амплитуда кузова и зазор для нового контакта — в игровых пикселях.
+export const SIDE_IMPACT = {
+  speedLossRatio: 0.04,
+  botLossRatio: 0.5,
+  returnMinSeconds: 0.3,
+  returnMaxSeconds: 0.45,
+  returnDurationMultiplier: 1.7,
+  returnAngleBlendFraction: 0.35,
+  cameraSeconds: 0.18,
+  cameraIntensity: 0.0025,
+} as const;
+
 export const REAR_END_IMPACT = {
   lightMaxKmh: 10,
   strongMinKmh: 60,
