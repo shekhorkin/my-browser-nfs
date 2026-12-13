@@ -3,7 +3,7 @@ import { coast } from './carMovement';
 import { Engine } from './Engine';
 import { createCarSprite, setCarSprite, type CarSprite } from './carSprites';
 import { PLAYER_CARS, type PlayerCarId, type HoodSmokeOutlet } from './balance/playerCarBalance';
-import { playerProgress } from './playerProgress';
+import { upgradeFactor, playerProgress } from './playerProgress';
 import type { Brakes } from './Brakes';
 import type { CarPerformance } from './balance/trafficCarBalance';
 import {
@@ -30,6 +30,7 @@ export class PlayerCar {
   private launchRemaining = 0;
   private launchProgress = 0;
   private launchMultiplier = 1;
+  private brakingMultiplier = 1;
   private accelerationMultiplier = 1;
   private speedMultiplier = 1;
   private speedBuffActive = false;
@@ -66,7 +67,15 @@ export class PlayerCar {
     if (condition === undefined) throw new Error(`Машина ещё не принадлежит игроку: ${id}`);
     setCarSprite(this.body, id);
     this.hoodSmokeOutlets = PLAYER_CARS[id].hoodSmokeOutlets;
-    this.setPerformance(PLAYER_CARS[id]);
+    const base: CarPerformance = PLAYER_CARS[id];
+    const speedFactor = upgradeFactor(id, 'speed');
+    this.setPerformance({
+      ...base,
+      maxKmh: base.maxKmh * speedFactor,
+      accelerationMultiplier: base.accelerationMultiplier * upgradeFactor(id, 'acceleration'),
+      transmission: base.transmission && { ...base.transmission, finalDrive: base.transmission.finalDrive / speedFactor },
+    });
+    this.brakingMultiplier = upgradeFactor(id, 'brakes');
     this.modelId = id;
     playerProgress.selectedCar = id;
     this.collisionDamaged = condition === 'damaged';
@@ -444,7 +453,7 @@ export class PlayerCar {
   private moveWithBrokenEngine(seconds: number, brake: boolean): void {
     const brakeForce = this.brakes?.update(seconds, this.speed, brake) ?? BRAKE_FORCE;
     const deceleration = COLLISION_DAMAGE.brokenDecelerationKmhPerSecond / KMH_PER_MPS * PIXELS_PER_METER
-      + (brake ? brakeForce : 0);
+      + (brake ? brakeForce * this.brakingMultiplier : 0);
     // Считаем путь только до остановки, включая длинный кадр. Минимум скорости
     // перестроения здесь не действует: сломанная машина должна остановиться.
     const movement = coast(this.speed, seconds, deceleration);
@@ -483,7 +492,7 @@ export class PlayerCar {
         );
       }
     } else if (brake && !gas) {
-      const deceleration = brakeForce + (this.brakes ? friction : 0);
+      const deceleration = brakeForce * this.brakingMultiplier + (this.brakes ? friction : 0);
       this.speed = Math.sign(this.speed) * Math.max(0, Math.abs(this.speed) - deceleration * seconds);
     } else if (this.speed > 0) {
       this.speed = Math.max(0, this.speed - friction * seconds);

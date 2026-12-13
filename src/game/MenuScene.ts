@@ -1,10 +1,10 @@
 import Phaser from 'phaser';
 import garageUrl from '../assets/garage-background.png';
 import { preloadCars, createCarSprite, getCarSize } from './carSprites';
-import { PLAYER_CARS, STARTER_CAR_IDS, type PlayerCarId } from './balance/playerCarBalance';
-import { playerProgress, selectOwnedCar, selectStarterCar, repairCar, type TransmissionMode } from './playerProgress';
+import { PLAYER_CARS, SHOP_CAR_IDS, type PlayerCarId } from './balance/playerCarBalance';
+import { playerProgress, buyUpgrade, upgradeLevel, upgradeFactor, repairPrice, UPGRADES, UPGRADE_PRICES, type Upgrade, selectOwnedCar, buyShopCar, repairCar, type TransmissionMode } from './playerProgress';
 import {
-  GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE, CAR_REPAIR_PRICE_DOLLARS, COLLISION_DAMAGE,
+  GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE, COLLISION_DAMAGE,
 } from './balance/gameBalance';
 
 const CAR_IDS = Object.keys(PLAYER_CARS) as PlayerCarId[];
@@ -16,6 +16,10 @@ const TEXT = { white: '#eef4fb', muted: '#96a9bb', teal: '#59dbcb', yellow: '#ff
 const BALANCE_ANIMATION_MS = 1200;
 
 export class MenuScene extends Phaser.Scene {
+  private get garageCars(): PlayerCarId[] {
+    return ['starter-nissan', ...SHOP_CAR_IDS, ...CAR_IDS.filter(id => id.startsWith('boss-') && playerProgress.ownedCars[id])];
+  }
+
   private viewedCar: PlayerCarId = 'starter-nissan';
   private repairDialog: HTMLDialogElement | null = null;
   private carScroll = 0;
@@ -112,14 +116,14 @@ export class MenuScene extends Phaser.Scene {
     this.panel(32, 118, 250, 538);
     this.text(51, 139, 'АВТОМОБИЛИ', 13, TEXT.muted);
     const firstCard = this.children.list.length;
-    CAR_IDS.forEach((carId, index) => this.drawCarCard(carId, CAR_LIST.y + index * (CAR_LIST.cardHeight + CAR_LIST.gap)));
+    this.garageCars.forEach((carId, index) => this.drawCarCard(carId, CAR_LIST.y + index * (CAR_LIST.cardHeight + CAR_LIST.gap)));
     this.carList = this.add.container(0, 0, this.children.list.slice(firstCard));
     // Viewport обрезает список в обоих рендерах, без масок и фильтров.
     this.listCamera = this.cameras.add(CAR_LIST.x * GAME_RENDER_SCALE, CAR_LIST.y * GAME_RENDER_SCALE,
       CAR_LIST.width * GAME_RENDER_SCALE, CAR_LIST.height * GAME_RENDER_SCALE)
       .setOrigin(0, 0).setZoom(GAME_RENDER_SCALE).setScroll(CAR_LIST.x, CAR_LIST.y + this.carScroll);
     this.cameras.main.ignore(this.carList);
-    const contentHeight = CAR_IDS.length * (CAR_LIST.cardHeight + CAR_LIST.gap) - CAR_LIST.gap;
+    const contentHeight = this.garageCars.length * (CAR_LIST.cardHeight + CAR_LIST.gap) - CAR_LIST.gap;
     const thumbHeight = CAR_LIST.height * Math.min(1, CAR_LIST.height / contentHeight);
     this.scrollThumbHeight = thumbHeight;
     this.scrollThumb = this.roundedBox(272, CAR_LIST.y, 4, thumbHeight, 0x59dbcb, 0x59dbcb);
@@ -134,7 +138,7 @@ export class MenuScene extends Phaser.Scene {
       damaged ? COLOR.yellow : COLOR.button);
     this.car(id, CAR_BAY.x, CAR_BAY.y, CAR_BAY.width, CAR_BAY.height);
     this.panel(308, 548, 558, 96);
-    const maximum = condition === 'broken' ? 0 : car.maxKmh * (damaged ? COLLISION_DAMAGE.maximumSpeedRatio : 1);
+    const maximum = condition === 'broken' ? 0 : car.maxKmh * upgradeFactor(id, 'speed') * (damaged ? COLLISION_DAMAGE.maximumSpeedRatio : 1);
     const shift = car.shiftSeconds * (damaged ? COLLISION_DAMAGE.shiftDurationMultiplier : 1);
     this.text(328, 565, 'МАКС. СКОРОСТЬ', 11, TEXT.muted);
     this.text(328, 596, `${Math.round(maximum)} км/ч`, 25);
@@ -144,13 +148,18 @@ export class MenuScene extends Phaser.Scene {
     this.text(718, 599, condition === 'broken' ? 'Сломана' : damaged ? 'Повреждена' : condition ? 'Исправна' : 'Не куплена', 16);
 
     this.panel(894, 118, 354, 538);
-    this.text(916, 139, 'АВТОМОБИЛЬ', 13, TEXT.muted);
-    this.text(916, 181, 'Двигатель', 19);
-    this.text(916, 213, 'Стандартный', 14, TEXT.teal);
-    this.text(916, 279, 'Коробка', 19);
-    this.text(916, 311, 'transmission' in car ? `${car.transmission.gears.length} передач` : '6 передач', 14, TEXT.teal);
-    this.text(916, 380, 'РАСКРАСКА', 12, TEXT.muted);
-    this.text(916, 412, 'Текущая', 16);
+    this.text(916, 139, 'УЛУЧШЕНИЯ', 13, TEXT.muted);
+    (Object.keys(UPGRADES) as Upgrade[]).forEach((kind, index) => {
+      const level = upgradeLevel(id, kind);
+      const price = UPGRADE_PRICES[level];
+      const y = 175 + index * 92;
+      const { label, percent } = UPGRADES[kind];
+      this.text(916, y, `${label} · ${level}/${UPGRADE_PRICES.length}`, 17);
+      const effect = price === undefined ? `Максимум · +${level * percent}%` : `+${level * percent}% → +${(level + 1) * percent}%   $${price}`;
+      this.button(916, y + 28, 308, 38, effect, () => {
+        if (buyUpgrade(id, kind)) this.drawGarage();
+      }, condition !== undefined && price !== undefined && playerProgress.money >= price);
+    });
     this.text(916, 473, 'КОРОБКА ПЕРЕДАЧ', 12, TEXT.muted);
     const transmissionModes = [['manual', 'Ручная'], ['automatic', 'Автомат']] as const;
     transmissionModes.forEach(([mode, label], index) => {
@@ -159,12 +168,11 @@ export class MenuScene extends Phaser.Scene {
     });
     this.text(916, 546, playerProgress.transmissionMode === 'manual'
       ? 'A — выше · Z — ниже' : 'Газ и тормоз — под твоим контролем', 12, TEXT.muted);
-    const starterId = STARTER_CAR_IDS.find(starter => starter === id);
-    if (starterId !== undefined && (condition === undefined
-      || condition === 'broken' && PLAYER_CARS[starterId].purchasePriceDollars === 0)) {
+    const starterId = SHOP_CAR_IDS.find(starter => starter === id);
+    if (starterId !== undefined && condition === undefined) {
       const price = PLAYER_CARS[starterId].purchasePriceDollars;
       this.button(916, 575, 308, 58, price === 0 ? 'Получить бесплатно' : `Купить за $${price}`,
-        () => { if (selectStarterCar(starterId)) this.drawGarage(); }, playerProgress.money >= price, COLOR.accent);
+        () => { if (buyShopCar(starterId)) this.drawGarage(); }, playerProgress.money >= price, COLOR.accent);
     } else if (condition !== undefined) {
       this.button(916, 575, 308, 58, condition === 'broken' ? 'Нужен ремонт' : 'ИГРАТЬ →',
         () => this.startTrip(), condition !== 'broken', COLOR.accent);
@@ -201,7 +209,7 @@ export class MenuScene extends Phaser.Scene {
     if (this.repairDialog) return;
     const point = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
     if (point.x < 32 || point.x > 282 || point.y < CAR_LIST.y || point.y > CAR_LIST.y + CAR_LIST.height) return;
-    const contentHeight = CAR_IDS.length * (CAR_LIST.cardHeight + CAR_LIST.gap) - CAR_LIST.gap;
+    const contentHeight = this.garageCars.length * (CAR_LIST.cardHeight + CAR_LIST.gap) - CAR_LIST.gap;
     const maximum = Math.max(0, contentHeight - CAR_LIST.height);
     this.carScroll = Phaser.Math.Clamp(this.carScroll + dy * 0.5, 0, maximum);
     if (this.listCamera) this.listCamera.scrollY = CAR_LIST.y + this.carScroll;
@@ -224,7 +232,8 @@ export class MenuScene extends Phaser.Scene {
     const id = this.viewedCar;
     const condition = playerProgress.ownedCars[id];
     if (this.repairDialog || condition !== 'damaged' && condition !== 'broken') return;
-    const missing = Math.max(0, CAR_REPAIR_PRICE_DOLLARS - playerProgress.money);
+    const price = repairPrice(id);
+    const missing = Math.max(0, price - playerProgress.money);
     const dialog = document.createElement('dialog');
     dialog.className = 'wager-dialog menu-repair-dialog';
     dialog.setAttribute('aria-labelledby', 'menu-repair-title');
@@ -232,7 +241,7 @@ export class MenuScene extends Phaser.Scene {
       <h2 id="menu-repair-title">Ремонт автомобиля</h2>
       <p>${PLAYER_CARS[id].name}</p>
       <p>Будут устранены все повреждения.</p>
-      <p class="wager-stake">Стоимость: <strong>$${CAR_REPAIR_PRICE_DOLLARS.toLocaleString('ru-RU')}</strong></p>
+      <p class="wager-stake">Стоимость: <strong>$${price.toLocaleString('ru-RU')}</strong></p>
       <p>Баланс: $${playerProgress.money.toLocaleString('ru-RU')}</p>
       ${missing > 0 ? `<p>Не хватает $${missing.toLocaleString('ru-RU')}</p>` : ''}
       <div class="wager-actions">

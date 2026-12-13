@@ -1,5 +1,10 @@
+import boss5Url from '../../assets/cars/Boss5.png';
+import boss3Url from '../../assets/cars/Boss3.png';
+import rust2Url from '../../assets/cars/RUSTLAB-boss2.png';
+import sonicUrl from '../../assets/cars/BossSonic.png';
+import boss9Url from '../../assets/cars/Boss9.png';
 import starterNissanUrl from '../../assets/cars/Boss10.png';
-import challengerUrl from '../../assets/cars/player.png';
+import challengerUrl from '../../assets/cars/Boss10.png';
 import freeHatchbackUrl from '../../assets/cars/starter-free-hatchback.png';
 import budgetSedanUrl from '../../assets/cars/starter-budget-sedan.png';
 import budgetCoupeUrl from '../../assets/cars/starter-budget-coupe.png';
@@ -42,9 +47,17 @@ const BUDGET_DRIVETRAIN = {
 
 // Индивидуальные настройки машин игрока. Скорость — км/ч, разгон — м/с², время — секунды.
 // Передаточные числа задают скорости передач и падение оборотов; тягу подгоняем accelerationMps2.
+function shopCar(name: string, image: string, purchasePriceDollars: number, maxKmh: number, accelerationMultiplier: number) {
+  return {
+    ...BUDGET_DRIVETRAIN, name, image, purchasePriceDollars, maxKmh, accelerationMultiplier,
+    shiftSeconds: 0.3, hoodSmokeOutlets: [{ xRatio: 0.42, yRatio: 0 }],
+    transmission: { ...BUDGET_DRIVETRAIN.transmission, finalDrive: 3.2 },
+  };
+}
+
 export const PLAYER_CARS = {
   'starter-nissan': {
-    name: 'Nissan Silvia',
+    name: 'Boss10',
     image: starterNissanUrl,
     // Доли размеров обрезанного спрайта от центра: передняя кромка и стыки с крыльями.
     hoodSmokeOutlets: [
@@ -157,10 +170,20 @@ export const PLAYER_CARS = {
     accelerationMultiplier: 1.15,
     shiftSeconds: 0.3,
   },
+  'shop-boss9': shopCar('Boss9', boss9Url, 300, 210, 1.15),
+  'shop-sonic': shopCar('BossSonic', sonicUrl, 500, 220, 1.25),
+  'shop-rustlab': shopCar('RUSTLAB', rustlabBossUrl, 750, 230, 1.35),
+  'shop-rustlab2': shopCar('RUSTLAB II', rust2Url, 1000, 240, 1.45),
+  'boss-5': {
+    ...BUDGET_DRIVETRAIN, name: 'Boss5', image: boss5Url, maxKmh: 230,
+    accelerationMultiplier: 1.5, shiftSeconds: 0.3,
+    transmission: { ...BUDGET_DRIVETRAIN.transmission, finalDrive: 3.2 },
+    hoodSmokeOutlets: [{ xRatio: 0.42, yRatio: 0 }],
+  },
   'boss-rustlab': {
     ...BUDGET_DRIVETRAIN,
-    name: 'RUSTLAB',
-    image: rustlabBossUrl,
+    name: 'Boss3',
+    image: boss3Url,
     hoodSmokeOutlets: [
       { xRatio: 0.45, yRatio: 0 },
       { xRatio: 0.31, yRatio: -0.34 },
@@ -177,8 +200,8 @@ export const PLAYER_CARS = {
 
 export type PlayerCarId = keyof typeof PLAYER_CARS;
 
-export const STARTER_CAR_IDS = [
-  'starter-free-hatchback', 'starter-budget-sedan', 'starter-budget-coupe',
+export const SHOP_CAR_IDS = [
+  'shop-boss9', 'shop-sonic', 'shop-rustlab', 'shop-rustlab2',
 ] as const satisfies readonly PlayerCarId[];
 
-export type StarterCarId = typeof STARTER_CAR_IDS[number];
+export type ShopCarId = typeof SHOP_CAR_IDS[number];

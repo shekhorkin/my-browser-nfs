@@ -1,10 +1,11 @@
 import type { TrafficSprite } from '../carSprites';
 import type { PlayerCarId } from './playerCarBalance';
 
-export type BossEncounter = { name: string; distanceMeters: number; skin: PlayerCarId; profile: TrafficSprite };
+export type BossEncounter = { name: string; speedRange: readonly [number, number]; accelerationMultiplier: number; skin: PlayerCarId; profile: TrafficSprite };
 
 export const BOSS_ENCOUNTERS: readonly BossEncounter[] = [
-  { name: 'RUSTLAB', distanceMeters: 1000, skin: 'boss-rustlab', profile: 'traffic-hatchback-white' },
+  { name: 'Boss3', speedRange: [200, 210], accelerationMultiplier: 1.35, skin: 'boss-rustlab', profile: 'traffic-hatchback-white' },
+  { name: 'Boss5', speedRange: [220, 230], accelerationMultiplier: 1.5, skin: 'boss-5', profile: 'traffic-hatchback-white' },
 ];
 
 export const BOSS_APPROACH = {
@@ -20,8 +21,8 @@ export const BOSS_APPROACH = {
 } as const;
 
 export const BOSS_RACE = {
-  minMaximumKmh: 200,
-  maxMaximumKmh: 210,
-  accelerationMultiplier: 1.35,
+  firstDriveSeconds: 60,
+  nextDriveSeconds: 180,
+  garageDriveSeconds: 120,
   victoryPreviewSeconds: 2,
 } as const;

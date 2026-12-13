@@ -406,7 +406,7 @@ export const TRAFFIC_LANE_CHANGE_MIN_SECONDS = 0.6;
 export const OPEN_WORLD_LANE_CHANGE_MAX_SECONDS = 1.3;
 // Удержание стрелки продлевает текущий манёвр ещё на одну полосу.
 // Порог должен быть меньше OPEN_WORLD_LANE_CHANGE_MIN_SECONDS / 2.
-export const OPEN_WORLD_DOUBLE_LANE_CHANGE_HOLD_SECONDS = 0.15;
+export const OPEN_WORLD_DOUBLE_LANE_CHANGE_HOLD_SECONDS = 0.2;
 // Минимальная скорость до конца манёвра, в пикселях/с (не выше скорости при его начале).
 export const OPEN_WORLD_LANE_CHANGE_MIN_SPEED = 35;
 // На высокой скорости угол меньше; углы в градусах, скорость в пикселях/с.

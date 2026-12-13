@@ -7,8 +7,8 @@ import { TrafficCar, type TrafficPlayerState } from './TrafficCar';
 import { LaneChange } from './LaneChange';
 import { BOSS_APPROACH, BOSS_ENCOUNTERS, BOSS_RACE, type BossEncounter } from './balance/bossEncounters';
 import { getMissionCoinPickupTime } from './missionCoinPickup';
-import { playerProgress, selectStarterCar, repairSelectedCar } from './playerProgress';
-import { PLAYER_CARS, STARTER_CAR_IDS } from './balance/playerCarBalance';
+import { playerProgress } from './playerProgress';
+import { PLAYER_CARS } from './balance/playerCarBalance';
 import { OpenWorldRace, getCarFrontX, isRaceAlignmentReady } from './OpenWorldRace';
 import { getRearEndPositionLimit, getRearEndImpact, isRearEndContact, getRearEndCorners, getSideContact,
   isHitFromBehind, areCarsSeparated } from './rearEndCollision';
@@ -82,6 +82,7 @@ export class OpenWorldScene extends Phaser.Scene {
   private tripSeconds = 0;
   private tripDistanceMeters = 0;
   private nextBossIndex = 0;
+  private bossWaitSeconds: number = BOSS_RACE.firstDriveSeconds;
   private bossApproach: { boss: BossEncounter; car: TrafficCar; besideSeconds: number } | null = null;
   private bossExit: { remaining: number; startZoom: number; slowdown: number } | null = null;
   private bossRace: BossEncounter | null = null;
@@ -136,7 +137,6 @@ export class OpenWorldScene extends Phaser.Scene {
   private roadFocusDot?: HTMLElement;
   private hitboxDebug?: Phaser.GameObjects.Graphics;
   private wagerOverlay: HTMLDialogElement | null = null;
-  private repairDialogOpen = false;
   private race: OpenWorldRace | null = null;
   private raceMessage!: HintCard;
   private challengeReady = false;
@@ -203,6 +203,7 @@ export class OpenWorldScene extends Phaser.Scene {
     this.tripSeconds = 0;
     this.tripDistanceMeters = 0;
     this.nextBossIndex = 0;
+    this.bossWaitSeconds = playerProgress.hasMetBoss ? BOSS_RACE.garageDriveSeconds : BOSS_RACE.firstDriveSeconds;
     this.bossApproach = null;
     this.bossExit = null;
     this.bossRace = null;
@@ -236,7 +237,6 @@ export class OpenWorldScene extends Phaser.Scene {
     this.crashWarningShown = false;
     this.crashTutorial = null;
     this.wagerOverlay = null;
-    this.repairDialogOpen = false;
     this.race = null;
     this.challengeReady = false;
     this.challenge = null;
@@ -443,7 +443,7 @@ export class OpenWorldScene extends Phaser.Scene {
     this.trafficSpawnRemaining = Phaser.Math.FloatBetween(CIVILIAN_TRAFFIC.spawnMinSeconds, CIVILIAN_TRAFFIC.spawnMaxSeconds);
     this.hitboxDebug = DEBUG_HITBOXES ? this.add.graphics().setDepth(HUD_DEPTH - 1) : undefined;
     this.updateView();
-    this.openRepairDialog();
+    this.sendBrokenCarToGarage();
   }
 
   update(_time: number, delta: number): void {
@@ -459,7 +459,7 @@ export class OpenWorldScene extends Phaser.Scene {
     // Забираем нажатия и в окне ставки, чтобы они не выполнились после закрытия.
     if (this.wagerOverlay) {
       if (menuPressed) {
-        const resultDialog = this.repairDialogOpen || this.isTutorialRace && this.race?.phase === 'finished';
+        const resultDialog = this.isTutorialRace && this.race?.phase === 'finished';
         this.closeWagerDialog();
         if (resultDialog) this.scene.start('MenuScene', { tripStartMoney: this.tripStartMoney });
       }
@@ -510,7 +510,7 @@ export class OpenWorldScene extends Phaser.Scene {
       nextShiftUp = nextShiftDown = false;
     } while (remaining > 0 && !this.wagerOverlay);
     this.updateView(delta / 1000);
-    this.openRepairDialog();
+    this.sendBrokenCarToGarage();
   }
 
   private updateWorld(seconds: number, shiftUp: boolean, shiftDown: boolean): void {
@@ -753,10 +753,12 @@ export class OpenWorldScene extends Phaser.Scene {
     while (BOSS_ENCOUNTERS[this.nextBossIndex]
       && playerProgress.ownedCars[BOSS_ENCOUNTERS[this.nextBossIndex].skin] !== undefined) this.nextBossIndex++;
     const boss = BOSS_ENCOUNTERS[this.nextBossIndex];
-    if (!boss || this.tripDistanceMeters < boss.distanceMeters || this.player.isEngineBroken
+    if (!boss || this.player.isEngineBroken
       || this.workshopDeparture !== 'driving' || this.tripStartElapsed !== null
-      || this.bossExit || this.timeAttackIntro || this.timedMission || this.race
-      || this.laneTutorial || this.challengeTutorial) return false;
+      || this.bossExit || this.race || this.laneTutorial || this.challengeTutorial) return false;
+    if (this.player.currentSpeed <= 0) return false;
+    this.bossWaitSeconds = Math.max(0, this.bossWaitSeconds - seconds);
+    if (this.bossWaitSeconds > 0 || this.timeAttackIntro || this.timedMission) return false;
 
     const player = this.getPlayerTrafficState();
     const rightEdge = player.x + BOSS_APPROACH.clearAhead;
@@ -778,7 +780,8 @@ export class OpenWorldScene extends Phaser.Scene {
     car.setEncounterSpeed(player.speedX);
     this.traffic.push(car);
     this.bossApproach = { boss, car, besideSeconds: 0 };
-    this.nextBossIndex++;
+    playerProgress.hasMetBoss = true;
+    this.bossWaitSeconds = BOSS_RACE.nextDriveSeconds;
     return true;
   }
 
@@ -797,8 +800,8 @@ export class OpenWorldScene extends Phaser.Scene {
     encounter.car.endEncounterDrive();
     if (accept) {
       this.bossRace = encounter.boss;
-      const bossMaximumKmh = Phaser.Math.Between(BOSS_RACE.minMaximumKmh, BOSS_RACE.maxMaximumKmh);
-      this.race = new OpenWorldRace(encounter.car, [], bossMaximumKmh);
+      const bossMaximumKmh = Phaser.Math.Between(...encounter.boss.speedRange);
+      this.race = new OpenWorldRace(encounter.car, [], bossMaximumKmh, encounter.boss.accelerationMultiplier);
       this.isTutorialRace = false;
     }
   }
@@ -1983,76 +1986,10 @@ export class OpenWorldScene extends Phaser.Scene {
     dialog.showModal();
   }
 
-  private openRepairDialog(): void {
-    if (this.wagerOverlay || this.bossVictoryRemaining !== null
-      || !this.player?.isEngineBroken || this.player.currentSpeed !== 0) return;
-    const brokenId = playerProgress.selectedCar;
-    const missingMoney = Math.max(0, CAR_REPAIR_PRICE_DOLLARS - playerProgress.money);
-    const dialog = document.createElement('dialog');
-    dialog.className = 'wager-dialog repair-dialog';
-    dialog.setAttribute('aria-labelledby', 'repair-title');
-    dialog.innerHTML = `
-      <h2 id="repair-title">Машина сломана</h2>
-      <p>${PLAYER_CARS[brokenId].name} останется в гараже до ремонта.</p>
-      <p class="wager-stake">Баланс: $${playerProgress.money.toLocaleString('ru-RU')}</p>
-      <div class="wager-actions">
-        <button type="button" ${missingMoney > 0 ? 'disabled' : ''}>Ремонт — $${CAR_REPAIR_PRICE_DOLLARS}</button>
-      </div>
-      ${missingMoney > 0 ? `<p>На ремонт не хватает $${missingMoney.toLocaleString('ru-RU')}. Выбери другую машину, чтобы продолжить.</p>` : ''}
-      <div class="starter-cars">
-        ${STARTER_CAR_IDS.map(id => {
-          const car = PLAYER_CARS[id];
-          const condition = playerProgress.ownedCars[id];
-          const needsRepair = condition === 'broken' && car.purchasePriceDollars > 0;
-          const price = condition === undefined ? car.purchasePriceDollars : 0;
-          const unavailable = needsRepair || playerProgress.money < price;
-          const label = needsRepair ? 'Нужен ремонт' : car.purchasePriceDollars === 0 ? 'Получить бесплатно'
-            : price > 0 ? `Купить за $${price}` : 'Выбрать';
-          return `<article class="starter-car">
-            <h3>${car.name}</h3>
-            <img src="${car.image}" alt="${car.name}" width="240" height="120" draggable="false">
-            <p>${car.maxKmh} км/ч · ${car.purchasePriceDollars === 0 ? 'Бесплатно' : condition === undefined ? `$${price}` : 'Уже в гараже'}</p>
-            ${condition === 'damaged' ? '<p>Есть повреждения</p>' : ''}
-            <div class="wager-actions"><button type="button" ${unavailable ? 'disabled' : ''}>${label}</button></div>
-          </article>`;
-        }).join('')}
-      </div>
-      <p class="wager-hint">Сломанная машина сохранится. После выбора ты вернёшься в открытый мир.</p>
-      <div class="wager-actions">
-        <button type="button" ${this.canOpenGarage() ? '' : 'disabled'}>Гараж</button>
-        <button type="button">В меню</button>
-      </div>
-      <p class="wager-hint">Esc — меню</p>
-    `;
-    const leave = () => {
-      if (this.wagerOverlay !== dialog) return;
-      this.closeWagerDialog();
-      this.scene.start('MenuScene');
-    };
-    dialog.querySelectorAll('button').forEach((button, index) => {
-      button.addEventListener('click', () => {
-        if (this.wagerOverlay !== dialog || playerProgress.selectedCar !== brokenId) return;
-        if (index === STARTER_CAR_IDS.length + 1) {
-          this.closeWagerDialog();
-          this.scene.start('MenuScene', { tripStartMoney: this.tripStartMoney });
-          return;
-        }
-        if (index === STARTER_CAR_IDS.length + 2) {
-          leave();
-          return;
-        }
-        const success = index === 0 ? repairSelectedCar() : selectStarterCar(STARTER_CAR_IDS[index - 1]);
-        this.closeWagerDialog();
-        if (success) this.scene.restart();
-        else this.openRepairDialog();
-      });
-    });
-    dialog.addEventListener('keydown', event => event.stopPropagation());
-    dialog.addEventListener('cancel', event => { event.preventDefault(); leave(); });
-    document.body.append(dialog);
-    this.wagerOverlay = dialog;
-    this.repairDialogOpen = true;
-    dialog.showModal();
+  private sendBrokenCarToGarage(): void {
+    if (!this.wagerOverlay && this.bossVictoryRemaining === null && this.player?.isEngineBroken && this.player.currentSpeed === 0) {
+      this.scene.start('MenuScene', { tripStartMoney: this.tripStartMoney });
+    }
   }
 
   private canOpenGarage(): boolean {
@@ -2086,7 +2023,6 @@ export class OpenWorldScene extends Phaser.Scene {
     this.wagerOverlay?.close();
     this.wagerOverlay?.remove();
     this.wagerOverlay = null;
-    this.repairDialogOpen = false;
     // Не переносим нажатия из окна обратно в управление машиной и паузой.
     for (const key of [this.menuKey, this.pauseKey, this.restartKey, this.shiftUpKey, this.shiftDownKey, this.markerLightsKey, this.garageKey]) key?.reset();
   }

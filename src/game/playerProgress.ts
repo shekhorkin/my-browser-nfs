@@ -1,12 +1,22 @@
-import { PLAYER_CARS, type PlayerCarId, type StarterCarId } from './balance/playerCarBalance';
+import { PLAYER_CARS, SHOP_CAR_IDS, type PlayerCarId, type ShopCarId } from './balance/playerCarBalance';
 import { CAR_REPAIR_PRICE_DOLLARS } from './balance/gameBalance';
 
 export type CarCondition = 'healthy' | 'damaged' | 'broken';
 export type TransmissionMode = 'manual' | 'automatic';
 
+export const UPGRADES = {
+  speed: { label: 'Макс. скорость', percent: 5 },
+  acceleration: { label: 'Ускорение', percent: 10 },
+  brakes: { label: 'Тормоза', percent: 10 },
+} as const;
+export type Upgrade = keyof typeof UPGRADES;
+export const UPGRADE_PRICES = [100, 200, 300] as const;
+
 interface PlayerProgress {
+  upgrades: Partial<Record<PlayerCarId, Partial<Record<Upgrade, number>>>>;
   money: number;
   tutorialRewardClaimed: boolean;
+  hasMetBoss: boolean;
   tutorialCompleted: boolean;
   recoveryCar: PlayerCarId | null;
   freeDriveHintPending: boolean;
@@ -18,9 +28,11 @@ interface PlayerProgress {
 
 // Прогресс сохраняется между поездками и меню до обновления страницы.
 export const playerProgress: PlayerProgress = {
+  upgrades: {},
   money: 0,
   tutorialRewardClaimed: false,
   tutorialCompleted: false,
+  hasMetBoss: false,
   recoveryCar: null,
   freeDriveHintPending: false,
   selectedCar: 'starter-nissan',
@@ -28,18 +40,41 @@ export const playerProgress: PlayerProgress = {
   ownedCars: { 'starter-nissan': 'healthy' },
 };
 
-export function selectStarterCar(id: StarterCarId): boolean {
+export function buyShopCar(id: ShopCarId): boolean {
   const condition = playerProgress.ownedCars[id];
   const purchasePrice = PLAYER_CARS[id].purchasePriceDollars;
-  if (condition === 'broken' && purchasePrice > 0) return false;
-  const price = condition === undefined ? purchasePrice : 0;
-  if (playerProgress.money < price) return false;
-  playerProgress.money -= price;
-  // Бесплатный хэтчбек можно получить повторно, чтобы не остаться без машины и денег.
-  playerProgress.ownedCars[id] = condition === undefined || condition === 'broken' ? 'healthy' : condition;
+  if (condition !== undefined) return selectOwnedCar(id);
+  if (playerProgress.money < purchasePrice) return false;
+  playerProgress.money -= purchasePrice;
+  playerProgress.ownedCars[id] = 'healthy';
   playerProgress.selectedCar = id;
   if (playerProgress.tutorialCompleted) playerProgress.freeDriveHintPending = true;
   return true;
+}
+
+export function upgradeLevel(id: PlayerCarId, kind: Upgrade): number {
+  return playerProgress.upgrades[id]?.[kind] ?? 0;
+}
+
+export function upgradeFactor(id: PlayerCarId, kind: Upgrade): number {
+  return 1 + upgradeLevel(id, kind) * UPGRADES[kind].percent / 100;
+}
+
+export function buyUpgrade(id: PlayerCarId, kind: Upgrade): boolean {
+  const level = upgradeLevel(id, kind);
+  const price = UPGRADE_PRICES[level];
+  if (!playerProgress.ownedCars[id] || price === undefined || playerProgress.money < price) return false;
+  playerProgress.money -= price;
+  (playerProgress.upgrades[id] ??= {})[kind] = level + 1;
+  return true;
+}
+
+export function repairPrice(id: PlayerCarId): number {
+  if (id === 'starter-nissan' && playerProgress.ownedCars[id] === 'broken'
+    && playerProgress.money < CAR_REPAIR_PRICE_DOLLARS
+    && !Object.values(playerProgress.ownedCars).some(state => state === 'healthy' || state === 'damaged')
+    && !SHOP_CAR_IDS.some(model => !playerProgress.ownedCars[model] && PLAYER_CARS[model].purchasePriceDollars <= playerProgress.money)) return 0;
+  return CAR_REPAIR_PRICE_DOLLARS;
 }
 
 export function repairSelectedCar(): boolean {
@@ -48,8 +83,8 @@ export function repairSelectedCar(): boolean {
 
 export function repairCar(id: PlayerCarId): boolean {
   const condition = playerProgress.ownedCars[id];
-  if (condition === undefined || condition === 'healthy' || playerProgress.money < CAR_REPAIR_PRICE_DOLLARS) return false;
-  playerProgress.money -= CAR_REPAIR_PRICE_DOLLARS;
+  if (condition === undefined || condition === 'healthy' || playerProgress.money < repairPrice(id)) return false;
+  playerProgress.money -= repairPrice(id);
   playerProgress.ownedCars[id] = 'healthy';
   return true;
 }

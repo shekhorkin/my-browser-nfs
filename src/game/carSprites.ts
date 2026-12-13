@@ -1,5 +1,5 @@
 import type Phaser from 'phaser';
-import redUrl from '../assets/cars/rival-red.png';
+import redUrl from '../assets/cars/starter-budget-coupe.png';
 import hatchbackUrl from '../assets/cars/traffic/01-hatchback-white.png';
 import sedanUrl from '../assets/cars/traffic/02-sedan-black.png';
 import wagonUrl from '../assets/cars/traffic/03-wagon-gray.png';

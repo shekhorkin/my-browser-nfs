@@ -5,7 +5,6 @@ import { LaneChange } from './LaneChange';
 import { coast } from './carMovement';
 import { CutInResponse } from './CutInResponse';
 import { getCarSize, type CarSprite, type TrafficSprite } from './carSprites';
-import { BOSS_RACE } from './balance/bossEncounters';
 import { TRAFFIC_CAR_PROFILES, type CarPerformance } from './balance/trafficCarBalance';
 import {
   GAME_VIEW_HEIGHT,
@@ -240,7 +239,7 @@ export class TrafficCar {
     this.targetSpeed = Phaser.Math.Clamp(kmh, 0, this.maximumRaceKmh) / KMH_PER_MPS * PIXELS_PER_METER;
   }
 
-  startRace(bossMaximumKmh?: number): void {
+  startRace(bossMaximumKmh?: number, bossAccelerationMultiplier = 1): void {
     if (!this.preparation || this.mode === 'race') return;
     this.mode = 'race';
     this.bossRaceMaximumKmh = bossMaximumKmh ?? null;
@@ -250,7 +249,7 @@ export class TrafficCar {
       this.car.setPerformance({
         ...this.performance,
         maxKmh: bossMaximumKmh,
-        accelerationMultiplier: this.performance.accelerationMultiplier * BOSS_RACE.accelerationMultiplier,
+        accelerationMultiplier: this.performance.accelerationMultiplier * bossAccelerationMultiplier,
         transmission: transmission && {
           ...transmission,
           finalDrive: transmission.finalDrive * this.performance.maxKmh / bossMaximumKmh,

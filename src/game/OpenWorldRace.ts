@@ -29,11 +29,12 @@ export class OpenWorldRace {
     readonly opponent: TrafficCar,
     private obstacles: { car: TrafficCar; body: TrafficCar['body'] }[],
     private readonly rollingStartMaximumKmh?: number,
+    bossAccelerationMultiplier?: number,
   ) {
     opponent.beginPreparation();
     if (rollingStartMaximumKmh !== undefined) {
       this.phase = 'racing';
-      opponent.startRace(rollingStartMaximumKmh);
+      opponent.startRace(rollingStartMaximumKmh, bossAccelerationMultiplier);
     }
   }
 
