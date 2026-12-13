@@ -13,6 +13,7 @@ export type Upgrade = keyof typeof UPGRADES;
 export const UPGRADE_PRICES = [100, 200, 300] as const;
 
 interface PlayerProgress {
+  health: Partial<Record<PlayerCarId, number>>;
   upgrades: Partial<Record<PlayerCarId, Partial<Record<Upgrade, number>>>>;
   money: number;
   tutorialRewardClaimed: boolean;
@@ -29,6 +30,7 @@ interface PlayerProgress {
 
 // Прогресс сохраняется между поездками и меню до обновления страницы.
 export const playerProgress: PlayerProgress = {
+  health: {},
   upgrades: {},
   money: 0,
   tutorialRewardClaimed: false,
@@ -88,6 +90,7 @@ export function repairCar(id: PlayerCarId): boolean {
   if (condition === undefined || condition === 'healthy' || playerProgress.money < repairPrice(id)) return false;
   playerProgress.money -= repairPrice(id);
   playerProgress.ownedCars[id] = 'healthy';
+  playerProgress.health[id] = 100;
   return true;
 }
 

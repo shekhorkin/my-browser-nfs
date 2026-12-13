@@ -31,15 +31,14 @@ export const REAR_END_IMPACT = {
   strong: { seconds: 0.15, amplitude: 2, cameraSeconds: 0.4, cameraIntensity: 0.003 },
   shakeCycles: 3,
 } as const;
-// Повреждения от столкновений: множители скорости и времени переключения.
-// Темпы замедления задаются в км/ч за секунду.
 export const COLLISION_DAMAGE = {
-  maximumSpeedRatio: 0.75,
-  speedDecayKmhPerSecond: 10,
-  shiftDurationMultiplier: 1.5,
+  mediumLoss: 15,
+  strongLoss: 50,
+  smokeThreshold: 60,
+  heavySmokeThreshold: 30,
   brokenDecelerationKmhPerSecond: 15,
 } as const;
-export const CAR_REPAIR_PRICE_DOLLARS = 1000;
+export const CAR_REPAIR_PRICE_DOLLARS = 50;
 // Дым из щелей капота: время в секундах, размеры и скорости — в игровых пикселях.
 export const HOOD_SMOKE = {
   maxParticles: 24,

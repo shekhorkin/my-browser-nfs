@@ -4,7 +4,7 @@ import { preloadCars, createCarSprite, getCarSize } from './carSprites';
 import { PLAYER_CARS, SHOP_CAR_IDS, type PlayerCarId } from './balance/playerCarBalance';
 import { playerProgress, buyUpgrade, upgradeLevel, upgradeFactor, repairPrice, UPGRADES, UPGRADE_PRICES, type Upgrade, selectOwnedCar, buyShopCar, repairCar, type TransmissionMode } from './playerProgress';
 import {
-  GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE, COLLISION_DAMAGE,
+  GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE,
 } from './balance/gameBalance';
 
 const CAR_IDS = Object.keys(PLAYER_CARS) as PlayerCarId[];
@@ -138,8 +138,8 @@ export class MenuScene extends Phaser.Scene {
       damaged ? COLOR.yellow : COLOR.button);
     this.car(id, CAR_BAY.x, CAR_BAY.y, CAR_BAY.width, CAR_BAY.height);
     this.panel(308, 548, 558, 96);
-    const maximum = condition === 'broken' ? 0 : car.maxKmh * upgradeFactor(id, 'speed') * (damaged ? COLLISION_DAMAGE.maximumSpeedRatio : 1);
-    const shift = car.shiftSeconds * (damaged ? COLLISION_DAMAGE.shiftDurationMultiplier : 1);
+    const maximum = condition === 'broken' ? 0 : car.maxKmh * upgradeFactor(id, 'speed');
+    const shift = car.shiftSeconds;
     this.text(328, 565, 'МАКС. СКОРОСТЬ', 11, TEXT.muted);
     this.text(328, 596, `${Math.round(maximum)} км/ч`, 25);
     this.text(522, 565, 'ПЕРЕКЛЮЧЕНИЕ', 11, TEXT.muted);

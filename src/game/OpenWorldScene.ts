@@ -15,7 +15,7 @@ import { getRearEndPositionLimit, getRearEndImpact, isRearEndContact, getRearEnd
 import { preloadCars, TRAFFIC_SPRITES, getCarSize, setCarSprite, RARE_TRUCK_SPRITE } from './carSprites';
 import {
   GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE,
-  LANE_SPACING, ROAD_ASPHALT_TOP, ROAD_ASPHALT_BOTTOM, REAR_END_IMPACT, SIDE_IMPACT,
+  LANE_SPACING, ROAD_ASPHALT_TOP, ROAD_ASPHALT_BOTTOM, REAR_END_IMPACT, SIDE_IMPACT, COLLISION_DAMAGE,
   ROAD_LANE_COUNT, OPEN_WORLD_MOVEMENT_SCALE, OPEN_WORLD_ROAD_BUFFER_TILES, WORKSHOP_DEPARTURE, WORKSHOP_CAMERA,
   MISSION_COINS, TIMED_DISTANCE_MISSION, TIME_ATTACK_INTRO, MISSION_FINISH_LINE, SPEED_BUFF, CASH_COINS,
   OPEN_WORLD_DOUBLE_LANE_CHANGE_HOLD_SECONDS,
@@ -103,6 +103,9 @@ export class OpenWorldScene extends Phaser.Scene {
   private timedMission: { finishX: number; remainingSeconds: number } | null = null;
   private timeAttackIntro: { elapsed: number; baseZoom: number } | null = null;
   private timedMissionPanel?: Phaser.GameObjects.Container;
+  private healthBar?: Phaser.GameObjects.Graphics;
+  private healthText?: Phaser.GameObjects.Text;
+  private displayedHealth = -1;
   private bossTimerPanel?: Phaser.GameObjects.Container;
   private bossTimerText?: Phaser.GameObjects.Text;
   private timedMissionText?: Phaser.GameObjects.Text;
@@ -293,8 +296,12 @@ export class OpenWorldScene extends Phaser.Scene {
       resolution: GAME_RENDER_SCALE,
       fontFamily: 'system-ui, sans-serif', fontSize: '18px', color: '#eef4fb', lineSpacing: 4,
     });
-    this.tripStatsPanel = this.add.container(20, 20, [tripBackground, tripTitle, this.tripStatsText])
+    this.tripStatsPanel = this.add.container(20, 78, [tripBackground, tripTitle, this.tripStatsText])
       .setScrollFactor(0).setDepth(HUD_DEPTH).setVisible(false);
+    this.healthBar = this.add.graphics().setScrollFactor(0).setDepth(HUD_DEPTH);
+    this.healthText = this.add.text(32, 24, '', { resolution: GAME_RENDER_SCALE,
+      fontFamily: 'system-ui, sans-serif', fontSize: '14px', color: '#eef4fb' }).setScrollFactor(0).setDepth(HUD_DEPTH);
+    this.displayedHealth = -1;
     const missionBackground = this.add.graphics()
       .fillStyle(0x08121c, 0.9).fillRoundedRect(0, 0, 180, 72, 12)
       .lineStyle(1, 0x59dbcb, 0.65).strokeRoundedRect(0, 0, 180, 72, 12);
@@ -1477,6 +1484,10 @@ export class OpenWorldScene extends Phaser.Scene {
       if (contact && (!first || contact.time < first.contact.time)) first = { car, contact };
     }
     if (!first) return;
+    if (!this.rearEndContacts.has(first.car.body)) {
+      this.applyImpactDamage(Math.abs(playerBefore.speedX - first.car.state.speedX));
+      this.rearEndContacts.add(first.car.body);
+    }
     const speedLoss = Math.abs(this.player.currentSpeed) * SIDE_IMPACT.speedLossRatio;
     this.player.slowFromSideContact(speedLoss);
     first.car.slowFromSideContact(speedLoss * SIDE_IMPACT.botLossRatio);
@@ -1532,6 +1543,7 @@ export class OpenWorldScene extends Phaser.Scene {
         const limit = getRearEndPositionLimit(state, botAfter, playerBefore, playerAfter);
         if (limit !== null) {
           if (!car.isStoppingAfterCrash) {
+            this.applyImpactDamage(state.speedX - playerBefore.speedX);
             const { cameraSeconds, cameraIntensity } = REAR_END_IMPACT.light;
             this.cameras.main.shake(cameraSeconds * 1000, cameraIntensity, true);
           }
@@ -1545,6 +1557,7 @@ export class OpenWorldScene extends Phaser.Scene {
       if (opponent && !this.laneTutorial && !this.challengeTutorial && !this.isTutorialRace && !this.hitsFromBehind.has(body)
         && isHitFromBehind(playerBefore, playerAfter, state, botAfter)) {
         this.hitsFromBehind.add(body);
+        this.applyImpactDamage(state.speedX - playerBefore.speedX);
         const { cameraSeconds, cameraIntensity } = REAR_END_IMPACT.light;
         this.cameras.main.shake(cameraSeconds * 1000, cameraIntensity, true);
       }
@@ -1579,10 +1592,18 @@ export class OpenWorldScene extends Phaser.Scene {
     if (impact !== 'light') this.startCollisionShake(bot, settings);
     if (impact === 'medium') {
       this.startCollisionShake(this.player.body, settings);
-      this.player.applyCollisionDamage();
-    } else if (impact === 'strong') {
-      this.player.breakEngine();
     }
+    if (this.crashTutorial && impact === 'strong') this.player.breakEngine();
+    else this.damageForSeverity(impact);
+  }
+
+  private applyImpactDamage(relativeSpeed: number): void {
+    const kmh = relativeSpeed / OPEN_WORLD_MOVEMENT_SCALE / PIXELS_PER_METER * KMH_PER_MPS;
+    this.damageForSeverity(getRearEndImpact(kmh, REAR_END_IMPACT));
+  }
+
+  private damageForSeverity(impact: 'light' | 'medium' | 'strong'): void {
+    if (impact !== 'light') this.player.applyCollisionDamage(impact === 'medium' ? COLLISION_DAMAGE.mediumLoss : COLLISION_DAMAGE.strongLoss);
   }
 
   private startCollisionShake(body: Phaser.GameObjects.Image, settings: { seconds: number; amplitude: number }): void {
@@ -2315,11 +2336,18 @@ export class OpenWorldScene extends Phaser.Scene {
             : this.challengeTutorial ? this.getChallengeTutorialMessage()
               : this.crashTutorial ? 'Учебная авария. Автомобиль управляется автоматически.'
                 : this.launchTutorialSuccessRemaining > 0 ? 'Отлично! Объезд выполнен.' : '';
-    const maximumKmh = this.player.maximumForwardSpeed / PIXELS_PER_METER * KMH_PER_MPS;
+    const health = this.player.healthPercent;
+    if (this.healthBar && this.displayedHealth !== health) {
+      const color = health <= COLLISION_DAMAGE.heavySmokeThreshold ? 0xff5555
+        : health <= COLLISION_DAMAGE.smokeThreshold ? 0xffc352 : 0x59db9f;
+      this.healthBar.clear().fillStyle(0x08121c, 0.9).fillRoundedRect(20, 20, 172, 44, 9)
+        .fillStyle(0x32424e).fillRoundedRect(32, 48, 148, 8, 4);
+      if (health > 0) this.healthBar.fillStyle(color).fillRoundedRect(32, 48, 148 * health / 100, 8, 3);
+      this.healthText?.setText(`Состояние · ${health}%`);
+      this.displayedHealth = health;
+    }
     const damageMessage = this.player.isEngineBroken
-      ? (this.player.currentSpeed === 0 ? 'Машина сломана. Нужен ремонт. Esc — меню' : 'Двигатель повреждён. Машина останавливается')
-      : this.player.hasCollisionDamage
-        ? `Повреждение: максимум ${Math.round(maximumKmh)} км/ч, переключения замедлены` : '';
+      ? (this.player.currentSpeed === 0 ? 'Машина сломана. Нужен ремонт' : 'Двигатель повреждён. Машина останавливается') : '';
     const departureMessage = this.workshopDeparture === 'waiting' ? 'Нажми ↑, чтобы выехать.' : '';
     const bossMessage = this.bossApproach
       ? this.bossApproach.besideSeconds >= BOSS_APPROACH.previewSeconds
