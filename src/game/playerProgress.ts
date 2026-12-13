@@ -17,6 +17,7 @@ interface PlayerProgress {
   money: number;
   tutorialRewardClaimed: boolean;
   hasMetBoss: boolean;
+  hasFinishedBossRace: boolean;
   tutorialCompleted: boolean;
   recoveryCar: PlayerCarId | null;
   freeDriveHintPending: boolean;
@@ -33,6 +34,7 @@ export const playerProgress: PlayerProgress = {
   tutorialRewardClaimed: false,
   tutorialCompleted: false,
   hasMetBoss: false,
+  hasFinishedBossRace: false,
   recoveryCar: null,
   freeDriveHintPending: false,
   selectedCar: 'starter-nissan',

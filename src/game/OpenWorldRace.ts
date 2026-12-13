@@ -22,7 +22,7 @@ export class OpenWorldRace {
   phase: 'clearing' | 'staging' | 'countdown' | 'racing' | 'finished' = 'clearing';
   result: 'win' | 'loss' | 'false-start' | 'draw' | null = null;
   private countdownRemaining: number = RULES.countdownSeconds;
-  private raceRemaining: number = RULES.durationSeconds;
+  private raceRemaining: number;
   private resultRemaining: number = RULES.resultSeconds;
 
   constructor(
@@ -30,7 +30,9 @@ export class OpenWorldRace {
     private obstacles: { car: TrafficCar; body: TrafficCar['body'] }[],
     private readonly rollingStartMaximumKmh?: number,
     bossAccelerationMultiplier?: number,
+    private readonly durationSeconds: number = RULES.durationSeconds,
   ) {
+    this.raceRemaining = durationSeconds;
     opponent.beginPreparation();
     if (rollingStartMaximumKmh !== undefined) {
       this.phase = 'racing';
@@ -66,7 +68,7 @@ export class OpenWorldRace {
     if (this.phase === 'staging') return `Наберите ${SETTINGS.startKmh} км/ч и выровняйтесь с соперником`;
     if (this.phase === 'countdown') return `${Math.ceil(this.countdownRemaining)}`;
     if (this.phase === 'racing') {
-      const start = this.raceRemaining > RULES.durationSeconds - RULES.startMessageSeconds ? 'Старт!' : '';
+      const start = this.raceRemaining > this.durationSeconds - RULES.startMessageSeconds ? 'Старт!' : '';
       if (this.rollingStartMaximumKmh !== undefined) return start;
       return `${start ? start + '\n' : ''}Осталось: ${Math.ceil(this.raceRemaining)} с`;
     }

@@ -626,6 +626,9 @@ export class OpenWorldScene extends Phaser.Scene {
     this.updateOpponentReturn(seconds);
     const trafficBefore = this.traffic.map(car => ({ car, body: car.body, state: car.state }));
     const racingBoss = this.bossRace && this.race?.phase === 'racing' ? this.race.opponent : null;
+    if (racingBoss && this.bossRace?.hasNitro && !bossCinematicWasActive && seconds > 0) {
+      racingBoss.updateNitro(trafficPlayer, seconds);
+    }
     const bossBefore = racingBoss ? trafficBefore.find(entry => entry.car === racingBoss) : undefined;
     const trafficStates = trafficBefore.map(({ state }) => state);
     this.traffic.forEach((car, index) => {
@@ -698,6 +701,7 @@ export class OpenWorldScene extends Phaser.Scene {
       this.rewardNoticeRemaining = OPEN_WORLD_TUTORIAL_RACE.rewardMessageSeconds;
       this.rewardNoticeDollars = OPEN_WORLD_TUTORIAL_RACE.rewardDollars;
     }
+    if (this.bossRace && this.race?.result) playerProgress.hasFinishedBossRace = true;
     if (this.bossRace && this.race?.result === 'win' && this.bossVictoryRemaining === null) {
       playerProgress.ownedCars[this.bossRace.skin] ??= 'healthy';
       this.bossExit = null;
@@ -801,7 +805,7 @@ export class OpenWorldScene extends Phaser.Scene {
     if (accept) {
       this.bossRace = encounter.boss;
       const bossMaximumKmh = Phaser.Math.Between(...encounter.boss.speedRange);
-      this.race = new OpenWorldRace(encounter.car, [], bossMaximumKmh, encounter.boss.accelerationMultiplier);
+      this.race = new OpenWorldRace(encounter.car, [], bossMaximumKmh, encounter.boss.accelerationMultiplier, encounter.boss.raceSeconds);
       this.isTutorialRace = false;
     }
   }
@@ -855,7 +859,7 @@ export class OpenWorldScene extends Phaser.Scene {
 
   private updateMissionCoins(seconds: number, playerBefore: TrafficPlayerState,
     bossBefore?: { car: TrafficCar; state: TrafficPlayerState }): void {
-    if (this.workshopDeparture !== 'driving' || this.tripStartElapsed !== null
+    if (!playerProgress.hasFinishedBossRace || this.workshopDeparture !== 'driving' || this.tripStartElapsed !== null
       || this.launchTutorial !== 'done') return;
     this.coinNoticeRemaining = Math.max(0, this.coinNoticeRemaining - seconds);
     if (this.coinGlow) {

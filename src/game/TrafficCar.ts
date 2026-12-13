@@ -1,3 +1,4 @@
+import { BOSS_NITRO } from './balance/bossEncounters';
 import Phaser from 'phaser';
 import { PlayerCar } from './PlayerCar';
 import { Brakes } from './Brakes';
@@ -8,7 +9,7 @@ import { getCarSize, type CarSprite, type TrafficSprite } from './carSprites';
 import { TRAFFIC_CAR_PROFILES, type CarPerformance } from './balance/trafficCarBalance';
 import {
   GAME_VIEW_HEIGHT,
-  ROAD_LANE_COUNT, CIVILIAN_TRAFFIC,
+  ROAD_LANE_COUNT, CIVILIAN_TRAFFIC, CAR_EXHAUST,
   PIXELS_PER_METER, KMH_PER_MPS, OPEN_WORLD_MOVEMENT_SCALE, SPEED_BUFF,
   TRAFFIC_MIN_KMH, TRAFFIC_MAX_KMH, TRAFFIC_CRUISE_MIN_SECONDS, TRAFFIC_CRUISE_MAX_SECONDS,
   TRAFFIC_SPEED_TOLERANCE_KMH,
@@ -90,6 +91,8 @@ export class TrafficCar {
   private preparation: { align: boolean } | null = null;
   private bossRaceMaximumKmh: number | null = null;
   private bossBuffSeconds = 0;
+  private nitroUses = 0;
+  private nitroArmed = false;
   private passingBrakingPlayer = false;
 
   constructor(
@@ -141,9 +144,23 @@ export class TrafficCar {
     return this.bossBuffSeconds;
   }
 
-  collectBossBuff(): void {
+  updateNitro(player: TrafficPlayerState, seconds: number): void {
+    this.car.updateExhaust(seconds, false);
+    if (this.nitroUses >= BOSS_NITRO.charges) return;
+    const boss = this.state;
+    const gap = boss.x + boss.length / 2 - player.x - player.length / 2;
+    if (gap >= boss.length * BOSS_NITRO.resetCarLengths) this.nitroArmed = true;
+    if (!this.nitroArmed || gap > boss.length * BOSS_NITRO.triggerCarLengths) return;
+    this.nitroArmed = false;
+    if (gap < 0 || player.speedX <= boss.speedX || this.bossBuffSeconds > 0 || Math.random() >= BOSS_NITRO.chance) return;
+    this.nitroUses++;
+    this.collectBossBuff(BOSS_NITRO.seconds);
+    this.car.flashNitroExhaust();
+  }
+
+  collectBossBuff(duration: number = SPEED_BUFF.durationSeconds): void {
     if (this.bossRaceMaximumKmh === null) return;
-    this.bossBuffSeconds = SPEED_BUFF.durationSeconds;
+    this.bossBuffSeconds = duration;
     this.car.setSpeedBuff(true);
     this.setPreparationSpeed(this.maximumRaceKmh);
   }
@@ -242,6 +259,8 @@ export class TrafficCar {
   startRace(bossMaximumKmh?: number, bossAccelerationMultiplier = 1): void {
     if (!this.preparation || this.mode === 'race') return;
     this.mode = 'race';
+    this.nitroArmed = false;
+    this.nitroUses = 0;
     this.bossRaceMaximumKmh = bossMaximumKmh ?? null;
     this.setPreparationSpeed(this.maximumRaceKmh);
     if (bossMaximumKmh !== undefined) {
@@ -270,6 +289,7 @@ export class TrafficCar {
     this.cutIn?.destroy();
     this.cutIn = undefined;
     this.mode = 'traffic';
+    this.car.updateExhaust(CAR_EXHAUST.flashSeconds, false);
     this.preparation = null;
     this.tutorialRaceMaximumKmh = null;
     this.bossRaceMaximumKmh = null;

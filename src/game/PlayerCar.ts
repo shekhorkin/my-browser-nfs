@@ -305,13 +305,18 @@ export class PlayerCar {
     return lights;
   }
 
-  updateExhaust(seconds: number): void {
+  flashNitroExhaust(): void {
+    this.fireExhaust(this.engine.maxRpm);
+    this.updateExhaust(0, false);
+  }
+
+  updateExhaust(seconds: number, allowRandomShots = true): void {
     if (this.engineBroken) return;
     this.exhaustRemaining = Math.max(0, this.exhaustRemaining - seconds);
     const randomSeconds = Math.max(0, seconds - this.exhaustCooldown);
     this.exhaustCooldown = Math.max(0, this.exhaustCooldown - seconds);
     // Вероятность зависит от прошедшего времени, а не от количества кадров.
-    const randomShot = randomSeconds > 0
+    const randomShot = allowRandomShots && randomSeconds > 0
       && this.currentRpm >= CAR_EXHAUST.randomMinRpm
       && Math.random() < 1 - Math.exp(-CAR_EXHAUST.randomShotsPerSecond * randomSeconds);
     if (randomShot) this.fireExhaust(this.currentRpm);
