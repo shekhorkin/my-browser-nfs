@@ -178,7 +178,7 @@ function sweepRotation(
 }
 
 // Возвращает предел X игрока в конце кадра только при ударе спереди в зад бота.
-function sweepContact(
+export function sweepContact(
   playerBefore: CarPose, playerAfter: CarPose, botBefore: CarPose, botAfter: CarPose
 ): Contact | null {
   const playerSweep = getSweptBounds(playerBefore, playerAfter);

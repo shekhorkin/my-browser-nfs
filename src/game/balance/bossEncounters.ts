@@ -23,8 +23,8 @@ export const BOSS_APPROACH = {
 } as const;
 
 export const BOSS_RACE = {
-  firstDriveSeconds: 60,
-  nextDriveSeconds: 180,
-  garageDriveSeconds: 120,
+  firstDriveMeters: 2000,
+  nextDriveMeters: 6000,
+  garageDriveMeters: 1000,
   victoryPreviewSeconds: 2,
 } as const;

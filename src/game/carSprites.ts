@@ -47,8 +47,32 @@ const CAR_IMAGES = {
 
 export type CarSprite = keyof typeof CAR_IMAGES;
 
-// Игнорируем едва заметное свечение и случайные полупрозрачные пиксели.
-const CAR_ALPHA_THRESHOLD = 16;
+// PNG bounds (alpha >= 16): x, y, width, height. Recalculate when replacing artwork.
+const CAR_BODY_BOUNDS: Record<CarSprite, readonly [number, number, number, number]> = {
+  'traffic-hatchback-white': [97, 149, 1351, 687],
+  'traffic-sedan-black': [30, 147, 1480, 700],
+  'traffic-wagon-gray': [64, 195, 1411, 632],
+  'traffic-coupe-silver': [33, 65, 1471, 807],
+  'traffic-minivan-blue': [74, 195, 1387, 639],
+  'traffic-suv-green': [59, 151, 1426, 686],
+  'traffic-jeep-beige': [77, 142, 1378, 732],
+  'traffic-pickup-red': [53, 166, 1437, 619],
+  'traffic-van-white': [55, 190, 1432, 636],
+  'traffic-truck-gray': [64, 247, 1419, 527],
+  'rival-red': [18, 192, 1501, 615],
+  'traffic-truck-dungeon': [65, 248, 1417, 525],
+  'starter-nissan': [49, 149, 1437, 714],
+  'dodge-challenger': [49, 149, 1437, 714],
+  'starter-free-hatchback': [47, 155, 1443, 683],
+  'starter-budget-sedan': [40, 190, 1464, 643],
+  'starter-budget-coupe': [18, 192, 1501, 615],
+  'shop-boss9': [17, 167, 1488, 701],
+  'shop-sonic': [16, 168, 1503, 700],
+  'shop-rustlab': [30, 159, 1477, 737],
+  'shop-rustlab2': [27, 151, 1477, 733],
+  'boss-5': [28, 168, 1480, 690],
+  'boss-rustlab': [14, 169, 1509, 684],
+};
 const CAR_BODY_FRAME = 'body';
 
 export function preloadCars(scene: Phaser.Scene, cars: readonly CarSprite[] = Object.keys(CAR_IMAGES) as CarSprite[]): void {
@@ -61,32 +85,7 @@ function getCarFrame(scene: Phaser.Scene, car: CarSprite): Phaser.Textures.Frame
   const texture = scene.textures.get(car);
   if (texture.has(CAR_BODY_FRAME)) return texture.get(CAR_BODY_FRAME);
 
-  // Границы вычисляются один раз на текстуру и сохраняются между сценами и рестартами.
-  const image = texture.getSourceImage() as HTMLImageElement;
-  const canvas = document.createElement('canvas');
-  canvas.width = image.width;
-  canvas.height = image.height;
-  const context = canvas.getContext('2d', { willReadFrequently: true });
-  if (!context) throw new Error(`Не удалось прочитать PNG машины: ${car}`);
-  context.drawImage(image, 0, 0);
-  const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
-
-  let left = canvas.width;
-  let top = canvas.height;
-  let right = -1;
-  let bottom = -1;
-  for (let y = 0; y < canvas.height; y += 1) {
-    for (let x = 0; x < canvas.width; x += 1) {
-      if (data[(y * canvas.width + x) * 4 + 3] < CAR_ALPHA_THRESHOLD) continue;
-      left = Math.min(left, x);
-      top = Math.min(top, y);
-      right = Math.max(right, x);
-      bottom = Math.max(bottom, y);
-    }
-  }
-  if (right < left) throw new Error(`PNG машины полностью прозрачный: ${car}`);
-
-  texture.add(CAR_BODY_FRAME, 0, left, top, right - left + 1, bottom - top + 1);
+  texture.add(CAR_BODY_FRAME, 0, ...CAR_BODY_BOUNDS[car]);
   return texture.get(CAR_BODY_FRAME);
 }
 

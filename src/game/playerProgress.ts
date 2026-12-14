@@ -17,8 +17,9 @@ interface PlayerProgress {
   upgrades: Partial<Record<PlayerCarId, Partial<Record<Upgrade, number>>>>;
   money: number;
   tutorialRewardClaimed: boolean;
-  hasMetBoss: boolean;
+  hasStartedTrip: boolean;
   hasFinishedBossRace: boolean;
+  timeAttackDistanceBonus: number;
   tutorialCompleted: boolean;
   recoveryCar: PlayerCarId | null;
   freeDriveHintPending: boolean;
@@ -35,8 +36,9 @@ export const playerProgress: PlayerProgress = {
   money: 0,
   tutorialRewardClaimed: false,
   tutorialCompleted: false,
-  hasMetBoss: false,
+  hasStartedTrip: false,
   hasFinishedBossRace: false,
+  timeAttackDistanceBonus: 0,
   recoveryCar: null,
   freeDriveHintPending: false,
   selectedCar: 'starter-nissan',

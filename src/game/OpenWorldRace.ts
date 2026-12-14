@@ -21,6 +21,15 @@ export function isRaceAlignmentReady(player: TrafficPlayerState, rival: TrafficP
 export class OpenWorldRace {
   phase: 'clearing' | 'staging' | 'countdown' | 'racing' | 'finished' = 'clearing';
   result: 'win' | 'loss' | 'false-start' | 'draw' | null = null;
+  opponentHealth = 100;
+  readonly opponentContacts = new WeakSet<object>();
+
+  damageOpponent(loss: number): void {
+    if (this.phase !== 'racing') return;
+    this.opponentHealth = Math.max(0, this.opponentHealth - loss);
+    if (this.opponentHealth === 0) this.finish('win');
+  }
+
   private countdownRemaining: number = RULES.countdownSeconds;
   private raceRemaining: number;
   private resultRemaining: number = RULES.resultSeconds;

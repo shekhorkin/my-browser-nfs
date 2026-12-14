@@ -82,6 +82,7 @@ export class TrafficCar {
   private isCruising = false;
   private offscreenElapsed = 0;
   private vehicles: readonly TrafficPlayerState[] = [];
+  private selfIndex = -1;
   private leaderIndex = -1;
   private isBraking = false;
   private crashSpeed: number | null = null;
@@ -340,6 +341,8 @@ export class TrafficCar {
     return this.cutIn?.drivingSpeedMultiplier ?? 1;
   }
 
+  get occupiedLanes(): readonly number[] { return this.laneChange.occupiedLanes; }
+
   get state(): TrafficPlayerState {
     return {
       x: this.body.x, y: this.body.y, speedX: (this.crashSpeed ?? this.tutorialSpeed ?? this.car.currentSpeed) * OPEN_WORLD_MOVEMENT_SCALE,
@@ -351,7 +354,7 @@ export class TrafficCar {
 
   update(
     seconds: number, cameraLeft: number, screenWidth: number, player: TrafficPlayerState,
-    others: readonly TrafficPlayerState[] = [], allowRespawn = true
+    vehicles: readonly TrafficPlayerState[] = [], allowRespawn = true, selfIndex = -1
   ): void {
     if (this.crashSpeed !== null) {
       const movement = coast(this.crashSpeed, seconds, OPEN_WORLD_BRAKE_FORCE + OPEN_WORLD_FRICTION);
@@ -375,7 +378,8 @@ export class TrafficCar {
       this.car.updateMarkerLights(seconds);
       return;
     }
-    this.vehicles = [player, ...others];
+    this.vehicles = selfIndex >= 0 ? vehicles : [player, ...vehicles];
+    this.selfIndex = selfIndex;
     if (this.civilian && !this.preparation) this.updateCivilianSpeed(seconds);
     const previousPhase = this.cutInPhase;
     const slowdownExpired = this.cutIn?.observe(seconds, player, {
@@ -386,7 +390,7 @@ export class TrafficCar {
     if (this.cutInPhase !== previousPhase) this.resetPassPlanning();
     this.brakes.forceMultiplier = 1;
     const leaderIndex = this.vehicles.reduce((nearest, vehicle, index) =>
-      this.hasPlayerAhead(vehicle) && (nearest < 0 || vehicle.x < this.vehicles[nearest].x) ? index : nearest, -1);
+      index !== selfIndex && this.hasPlayerAhead(vehicle) && (nearest < 0 || vehicle.x < this.vehicles[nearest].x) ? index : nearest, -1);
     if (leaderIndex !== this.leaderIndex) this.resetPassPlanning();
     this.leaderIndex = leaderIndex;
     const leader = this.vehicles[leaderIndex] ?? player;
@@ -429,7 +433,7 @@ export class TrafficCar {
       this.passSpeed = null;
     }
     const response = this.cutIn?.applyDriving(situation, speedLimit, actionReady,
-      () => this.vehicles.every(vehicle => !this.hasPlayerAhead(vehicle)
+      () => this.vehicles.every((vehicle, index) => index === this.selfIndex || !this.hasPlayerAhead(vehicle)
         || this.followingSpeed(vehicle) >= this.targetSpeed * this.desiredSpeedMultiplier));
     const creatingGap = response?.creatingGap ?? false;
     if (response) speedLimit = response.speedLimit;
@@ -458,7 +462,7 @@ export class TrafficCar {
       .filter(lane => lane >= 0 && lane < ROAD_LANE_COUNT)
       .sort((a, b) => Math.abs(a - this.laneChange.lane) - Math.abs(b - this.laneChange.lane));
     for (const lane of lanes) {
-      if (!this.vehicles.every(vehicle => this.isLaneSafe(lane, vehicle))) continue;
+      if (!this.vehicles.every((vehicle, index) => index === this.selfIndex || this.isLaneSafe(lane, vehicle))) continue;
       if (this.laneChange.tryStart(lane < this.laneChange.lane ? -1 : 1)) {
         this.resetPassPlanning();
         break;
@@ -544,7 +548,7 @@ export class TrafficCar {
     }
 
     this.passCheckRemaining -= seconds;
-    const lanes = this.vehicles.map(vehicle => vehicle.occupiedLanes.join(',')).join('|');
+    const lanes = this.vehicles.map((vehicle, index) => index === this.selfIndex ? '' : vehicle.occupiedLanes.join(',')).join('|');
     if (passNow || this.passCheckRemaining <= 0 || player.braking !== this.lastPlayerBraking || lanes !== this.lastPlayerLanes) {
       this.passPlans = [];
       if (this.laneChange.isActive && this.activePass) {
@@ -692,7 +696,8 @@ export class TrafficCar {
     const ownX = this.body.x + this.predictCarTravel(duration);
     const desiredSpeed = this.targetSpeed * (this.cutIn?.overtakeSpeedMultiplier ?? 1)
       * OPEN_WORLD_MOVEMENT_SCALE;
-    return this.vehicles.some(vehicle => {
+    return this.vehicles.some((vehicle, index) => {
+      if (index === this.selfIndex) return false;
       if (!vehicle.occupiedLanes.includes(lane) || vehicle.speedX >= desiredSpeed) return false;
       const gap = vehicle.x + this.predictPlayerTravel(vehicle, duration) - ownX
         - (vehicle.length + this.body.displayWidth) / 2;
@@ -704,7 +709,7 @@ export class TrafficCar {
 
   private isTargetLaneFree(lane: number, leader: TrafficPlayerState, lanes: 1 | 2 = 1): boolean {
     if (lane < 0 || lane >= ROAD_LANE_COUNT || leader.occupiedLanes.includes(lane)) return false;
-    return this.vehicles.every(vehicle => !vehicle.occupiedLanes.includes(lane) || this.isLaneSafe(lane, vehicle, lanes));
+    return this.vehicles.every((vehicle, index) => index === this.selfIndex || !vehicle.occupiedLanes.includes(lane) || this.isLaneSafe(lane, vehicle, lanes));
   }
 
   private resetPassPlanning(): void {
@@ -757,7 +762,7 @@ export class TrafficCar {
     this.laneRetryRemaining = TRAFFIC_LANE_CHANGE_INTERVAL_SECONDS;
     const direction = this.desiredLane < this.laneChange.lane ? -1 : 1;
     const targetLane = this.desiredLane;
-    if (this.vehicles.every(vehicle => this.isLaneSafe(targetLane, vehicle))
+    if (this.vehicles.every((vehicle, index) => index === this.selfIndex || this.isLaneSafe(targetLane, vehicle))
       && this.laneChange.tryStart(direction)) this.scheduleLaneWish();
   }
 
@@ -819,10 +824,10 @@ export class TrafficCar {
     const length = getCarSize(this.scene, skin).width;
     const preferredLane = this.spawnLane ?? Phaser.Math.Between(0, ROAD_LANE_COUNT - 1);
     const lanes = Array.from({ length: ROAD_LANE_COUNT }, (_, index) => (preferredLane + index) % ROAD_LANE_COUNT);
-    const laneIndex = lanes.find(lane => this.vehicles.every(vehicle =>
+    const laneIndex = lanes.find(lane => this.vehicles.every((vehicle, index) => index === this.selfIndex ||
       !vehicle.occupiedLanes.includes(lane)
       || Math.abs(vehicle.x - x) > this.spawnGap(vehicle, x, length))) ?? preferredLane;
-    for (const vehicle of [...this.vehicles].sort((a, b) => a.x - b.x)) {
+    for (const vehicle of this.vehicles.filter((_, index) => index !== this.selfIndex).sort((a, b) => a.x - b.x)) {
       // Появляющейся на скорости машине нужен запас больше зазора обычного перестроения.
       const gap = this.spawnGap(vehicle, x, length);
       if (vehicle.occupiedLanes.includes(laneIndex) && Math.abs(vehicle.x - x) <= gap) x = vehicle.x + gap;
