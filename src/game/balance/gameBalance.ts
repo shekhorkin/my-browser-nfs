@@ -121,6 +121,10 @@ export const CASH_COINS = {
 } as const;
 export const TIMED_DISTANCE_MISSION = {
   distanceMeters: 500,
+  stepMeters: 100,
+  firstBossCapMeters: 700,
+  secondBossCapMeters: 900,
+  stepSeconds: 1,
   durationSeconds: 20,
   rewardDollars: 100,
 } as const;
