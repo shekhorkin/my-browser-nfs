@@ -1,3 +1,4 @@
+import { OFFSCREEN_CRASH } from './balance/bossEncounters';
 import type { TrafficCar, TrafficPlayerState } from './TrafficCar';
 import { OPEN_WORLD_RACE_PREPARATION as SETTINGS, OPEN_WORLD_RACE_RULES as RULES, OPEN_WORLD_MOVEMENT_SCALE,
   PIXELS_PER_METER, KMH_PER_MPS } from './balance/gameBalance';
@@ -23,6 +24,19 @@ export class OpenWorldRace {
   result: 'win' | 'loss' | 'false-start' | 'draw' | null = null;
   opponentHealth = 100;
   readonly opponentContacts = new WeakSet<object>();
+
+  private offscreenSeconds = 0;
+
+  updateOffscreenRisk(ahead: boolean, seconds: number): void {
+    this.offscreenSeconds = ahead ? this.offscreenSeconds + seconds : 0;
+    while (this.phase === 'racing' && this.offscreenSeconds >= OFFSCREEN_CRASH.intervalSeconds) {
+      this.offscreenSeconds -= OFFSCREEN_CRASH.intervalSeconds;
+      if (Math.random() < OFFSCREEN_CRASH.chance) {
+        this.opponent.limitRaceSpeed(this.opponent.state.speedX * OFFSCREEN_CRASH.speedRatio);
+        this.damageOpponent(OFFSCREEN_CRASH.healthLoss);
+      }
+    }
+  }
 
   damageOpponent(loss: number): void {
     if (this.phase !== 'racing') return;

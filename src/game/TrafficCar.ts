@@ -218,6 +218,17 @@ export class TrafficCar {
     this.car.startDriving(this.tutorialSpeed, true);
   }
 
+  limitRaceSpeed(worldSpeed: number): void {
+    this.car.limitForwardSpeed(worldSpeed / OPEN_WORLD_MOVEMENT_SCALE);
+  }
+
+  returnFromSideImpact(before: TrafficPlayerState, time: number, normalY: number): void {
+    const y = before.y + (this.body.y - before.y) * time;
+    const angle = before.angle + (this.body.angle - before.angle) * time;
+    this.laneChange.returnToLane(this.laneChange.collisionReturnLane ?? before.occupiedLanes[0],
+      y, angle, normalY, this.state.speedX);
+  }
+
   slowFromSideContact(speedLoss: number): void {
     if (this.tutorialSpeed !== null) this.tutorialSpeed = Math.max(0, this.tutorialSpeed - speedLoss);
     this.car.slowFromSideContact(speedLoss);

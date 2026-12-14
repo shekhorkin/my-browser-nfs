@@ -1,3 +1,4 @@
+import boss6Url from '../../assets/cars/Boss6.png';
 import boss5Url from '../../assets/cars/Boss5.png';
 import boss3Url from '../../assets/cars/Boss3.png';
 import rust2Url from '../../assets/cars/RUSTLAB-boss2.png';
@@ -57,7 +58,7 @@ function shopCar(name: string, image: string, purchasePriceDollars: number, maxK
 
 export const PLAYER_CARS = {
   'starter-nissan': {
-    name: 'Boss10',
+    name: 'Rovek Kaze 410',
     image: starterNissanUrl,
     // Доли размеров обрезанного спрайта от центра: передняя кромка и стыки с крыльями.
     hoodSmokeOutlets: [
@@ -102,7 +103,7 @@ export const PLAYER_CARS = {
     },
   },
   'dodge-challenger': {
-    name: 'Dodge Challenger',
+    name: 'Rovek Kaze 410',
     image: challengerUrl,
     hoodSmokeOutlets: [
       { xRatio: 0.445, yRatio: 0 },
@@ -130,7 +131,7 @@ export const PLAYER_CARS = {
   },
   'starter-free-hatchback': {
     ...BUDGET_DRIVETRAIN,
-    name: 'Старый хэтчбек',
+    name: 'Mireto Mino 1.3',
     image: freeHatchbackUrl,
     purchasePriceDollars: 0,
     hoodSmokeOutlets: [
@@ -144,7 +145,7 @@ export const PLAYER_CARS = {
   },
   'starter-budget-sedan': {
     ...BUDGET_DRIVETRAIN,
-    name: 'Бюджетный седан',
+    name: 'Mireto Tavri 1.8',
     image: budgetSedanUrl,
     purchasePriceDollars: 200,
     hoodSmokeOutlets: [
@@ -158,7 +159,7 @@ export const PLAYER_CARS = {
   },
   'starter-budget-coupe': {
     ...BUDGET_DRIVETRAIN,
-    name: 'Бюджетное купе',
+    name: 'Mireto Sairo 2.0',
     image: budgetCoupeUrl,
     purchasePriceDollars: 500,
     hoodSmokeOutlets: [
@@ -170,19 +171,25 @@ export const PLAYER_CARS = {
     accelerationMultiplier: 1.15,
     shiftSeconds: 0.3,
   },
-  'shop-boss9': shopCar('Boss9', boss9Url, 300, 210, 1.15),
-  'shop-sonic': shopCar('BossSonic', sonicUrl, 500, 220, 1.25),
-  'shop-rustlab': shopCar('RUSTLAB', rustlabBossUrl, 750, 230, 1.35),
-  'shop-rustlab2': shopCar('RUSTLAB II', rust2Url, 1000, 240, 1.45),
+  'shop-boss9': shopCar('Veyru Noct 09', boss9Url, 300, 210, 1.15),
+  'shop-sonic': shopCar('Veyru Pulse 666', sonicUrl, 500, 220, 1.25),
+  'shop-rustlab': shopCar('Rovek Rivet RS', rustlabBossUrl, 750, 230, 1.35),
+  'shop-rustlab2': shopCar('Rovek Rivet RZ', rust2Url, 1000, 240, 1.45),
+  'boss-6': {
+    ...BUDGET_DRIVETRAIN, name: 'Veyru Splitter 96', image: boss6Url, maxKmh: 250,
+    accelerationMultiplier: 1.6, shiftSeconds: 0.3,
+    transmission: { ...BUDGET_DRIVETRAIN.transmission, finalDrive: 3.2 },
+    hoodSmokeOutlets: [{ xRatio: 0.42, yRatio: 0 }],
+  },
   'boss-5': {
-    ...BUDGET_DRIVETRAIN, name: 'Boss5', image: boss5Url, maxKmh: 230,
+    ...BUDGET_DRIVETRAIN, name: 'Veyru Jetline 37', image: boss5Url, maxKmh: 230,
     accelerationMultiplier: 1.5, shiftSeconds: 0.3,
     transmission: { ...BUDGET_DRIVETRAIN.transmission, finalDrive: 3.2 },
     hoodSmokeOutlets: [{ xRatio: 0.42, yRatio: 0 }],
   },
   'boss-rustlab': {
     ...BUDGET_DRIVETRAIN,
-    name: 'Boss3',
+    name: 'Rovek Bracer 88',
     image: boss3Url,
     hoodSmokeOutlets: [
       { xRatio: 0.45, yRatio: 0 },

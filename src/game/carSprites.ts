@@ -34,6 +34,20 @@ export const TRAFFIC_SPRITES = Object.keys(TRAFFIC_IMAGES) as TrafficSprite[];
 export const RARE_TRUCK_SPRITE = 'traffic-truck-dungeon';
 const TRAFFIC_SKIN_IMAGES = { [RARE_TRUCK_SPRITE]: dungeonTruckUrl } as const;
 
+export const TRAFFIC_MODEL_NAMES: Record<TrafficSprite | typeof RARE_TRUCK_SPRITE, string> = {
+  'traffic-hatchback-white': 'Mireto Mino 1.5',
+  'traffic-sedan-black': 'Mireto Tavri LX',
+  'traffic-wagon-gray': 'Mireto Tavri Tour',
+  'traffic-coupe-silver': 'Mireto Sairo GT',
+  'traffic-minivan-blue': 'Mireto Navilo',
+  'traffic-suv-green': 'Torvane Keld',
+  'traffic-jeep-beige': 'Torvane Crag',
+  'traffic-pickup-red': 'Torvane Haul 4×4',
+  'traffic-van-white': 'Galdren Parcel 120',
+  'traffic-truck-gray': 'Galdren Freight 280',
+  [RARE_TRUCK_SPRITE]: 'Galdren Freight 280 «Кексорейс»',
+};
+
 const PLAYER_IMAGES = Object.fromEntries(
   Object.entries(PLAYER_CARS).map(([id, car]) => [id, car.image])
 ) as Record<PlayerCarId, string>;
@@ -70,6 +84,7 @@ const CAR_BODY_BOUNDS: Record<CarSprite, readonly [number, number, number, numbe
   'shop-sonic': [16, 168, 1503, 700],
   'shop-rustlab': [30, 159, 1477, 737],
   'shop-rustlab2': [27, 151, 1477, 733],
+  'boss-6': [29, 169, 1475, 687],
   'boss-5': [28, 168, 1480, 690],
   'boss-rustlab': [14, 169, 1509, 684],
 };

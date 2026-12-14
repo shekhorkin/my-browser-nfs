@@ -12,7 +12,7 @@ import {
   LAUNCH_LOW_MULTIPLIER, LAUNCH_WHEELSPIN_MULTIPLIER,
   SHIFT_GAUGE_GREEN_START, SHIFT_GAUGE_RED_START, CAR_MARKER_LIGHTS,
   CAR_EXHAUST, ENGINE_IDLE_RPM, ENGINE_MAX_RPM, COLLISION_DAMAGE, HOOD_SMOKE,
-  PIXELS_PER_METER, KMH_PER_MPS, SPEED_BUFF,
+  PIXELS_PER_METER, KMH_PER_MPS, SPEED_BUFF, REPAIR_BUFF,
   TRAFFIC_SHIFT_UP_RATIO, TRAFFIC_SHIFT_DOWN_RATIO,
 } from './balance/gameBalance';
 
@@ -20,6 +20,7 @@ const REVERSE_GEAR = 0;
 const NEUTRAL_GEAR = 1;
 const MAX_SPEED = GEARS[GEARS.length - 1].maxSpeed;
 const MAX_REVERSE_SPEED = GEARS[REVERSE_GEAR].maxSpeed;
+const SHIELD_OUTLINE = { padding: 4, width: 2, alpha: 0.55 } as const;
 
 export class PlayerCar {
   readonly body: Phaser.GameObjects.Image;
@@ -35,6 +36,8 @@ export class PlayerCar {
   private speedMultiplier = 1;
   private speedBuffActive = false;
   private performance?: CarPerformance;
+  private shield = false;
+  private shieldOutline?: Phaser.GameObjects.Graphics;
   private health = 100;
   private engineBroken = false;
   private modelId?: PlayerCarId;
@@ -65,6 +68,7 @@ export class PlayerCar {
   changeCar(id: PlayerCarId): void {
     const condition = playerProgress.ownedCars[id];
     if (condition === undefined) throw new Error(`Машина ещё не принадлежит игроку: ${id}`);
+    this.clearShield();
     setCarSprite(this.body, id);
     this.hoodSmokeOutlets = PLAYER_CARS[id].hoodSmokeOutlets;
     const base: CarPerformance = PLAYER_CARS[id];
@@ -125,7 +129,42 @@ export class PlayerCar {
     this.speedBuffActive = active && !this.engineBroken;
   }
 
+  collectRepair(): void {
+    if (this.engineBroken) return;
+    if (this.health === 100) {
+      if (!this.shield) {
+        const { displayWidth, displayHeight, depth, scene } = this.body;
+        const { padding, width, alpha } = SHIELD_OUTLINE;
+        if (!this.shieldOutline) {
+          const outline = scene.add.graphics().setDepth(depth + 1);
+          this.shieldOutline = outline;
+          this.body.once(Phaser.GameObjects.Events.DESTROY, () => outline.destroy());
+        }
+        this.shield = true;
+        this.shieldOutline.clear().setVisible(true).lineStyle(width, REPAIR_BUFF.color, alpha)
+          .strokeRoundedRect(-displayWidth / 2 - padding, -displayHeight / 2 - padding,
+            displayWidth + 2 * padding, displayHeight + 2 * padding, displayHeight / 3);
+        this.syncShieldOutline();
+      }
+      return;
+    }
+    this.health = Math.min(100, this.health + REPAIR_BUFF.health);
+    if (this.health > COLLISION_DAMAGE.smokeThreshold) {
+      this.hoodSmoke?.clear();
+      this.smokePuffs.length = 0;
+      this.smokeElapsed = 0;
+    }
+    if (this.modelId !== undefined) {
+      playerProgress.health[this.modelId] = this.health;
+      if (this.health === 100) playerProgress.ownedCars[this.modelId] = 'healthy';
+    }
+  }
+
   applyCollisionDamage(loss: number = COLLISION_DAMAGE.mediumLoss): void {
+    if (this.shield) {
+      this.clearShield();
+      return;
+    }
     if (this.engineBroken || loss <= 0) return;
     this.health = Math.max(0, this.health - loss);
     if (this.modelId !== undefined) playerProgress.health[this.modelId] = this.health;
@@ -143,6 +182,7 @@ export class PlayerCar {
   }
 
   breakEngine(): void {
+    this.clearShield();
     this.health = 0;
     if (this.modelId !== undefined) playerProgress.health[this.modelId] = 0;
     this.engineBroken = true;
@@ -281,6 +321,7 @@ export class PlayerCar {
   }
 
   updateMarkerLights(seconds: number): void {
+    this.syncShieldOutline();
     if (!this.markerLights) return;
     const interval = CAR_MARKER_LIGHTS.blinkSeconds;
     this.markerLightsElapsed += seconds;
@@ -294,6 +335,15 @@ export class PlayerCar {
     }
     this.markerLights.setPosition(this.body.x, this.body.y).setAngle(this.body.angle)
       .setVisible(this.markerLightsEnabled && this.markerLightsElapsed % (interval * 2) < interval);
+  }
+
+  private syncShieldOutline(): void {
+    if (this.shield) this.shieldOutline?.setPosition(this.body.x, this.body.y).setAngle(this.body.angle);
+  }
+
+  private clearShield(): void {
+    this.shield = false;
+    this.shieldOutline?.setVisible(false);
   }
 
   private createMarkerLights(): Phaser.GameObjects.Graphics {

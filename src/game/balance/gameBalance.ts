@@ -133,6 +133,10 @@ export const TIME_ATTACK_INTRO = {
   zoomIncrease: 0.15,
   minimumTimeScale: 1 / 3,
 } as const;
+export const SLOW_MOTION = { capacitySeconds: 5, refillSeconds: 1, refillMeters: 1000 } as const;
+
+export const REPAIR_BUFF = { health: 30, intervalMultiplier: 2, color: 0x75bfff } as const;
+
 export const SPEED_BUFF = {
   firstSpawnSeconds: 2,
   spawnMinSeconds: 4,

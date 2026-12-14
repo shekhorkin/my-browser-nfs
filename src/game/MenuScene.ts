@@ -17,7 +17,12 @@ const BALANCE_ANIMATION_MS = 1200;
 
 export class MenuScene extends Phaser.Scene {
   private get garageCars(): PlayerCarId[] {
-    return ['starter-nissan', ...SHOP_CAR_IDS, ...CAR_IDS.filter(id => id.startsWith('boss-') && playerProgress.ownedCars[id])];
+    const cars: PlayerCarId[] = ['starter-nissan', ...SHOP_CAR_IDS,
+      ...CAR_IDS.filter(id => id.startsWith('boss-') && playerProgress.ownedCars[id])];
+    return [
+      ...cars.filter(id => playerProgress.ownedCars[id] !== undefined),
+      ...cars.filter(id => playerProgress.ownedCars[id] === undefined),
+    ];
   }
 
   private viewedCar: PlayerCarId = 'starter-nissan';
@@ -172,7 +177,12 @@ export class MenuScene extends Phaser.Scene {
     if (starterId !== undefined && condition === undefined) {
       const price = PLAYER_CARS[starterId].purchasePriceDollars;
       this.button(916, 575, 308, 58, price === 0 ? 'Получить бесплатно' : `Купить за $${price}`,
-        () => { if (buyShopCar(starterId)) this.drawGarage(); }, playerProgress.money >= price, COLOR.accent);
+        () => {
+          if (!buyShopCar(starterId)) return;
+          const cardTop = this.garageCars.indexOf(starterId) * (CAR_LIST.cardHeight + CAR_LIST.gap);
+          this.carScroll = Phaser.Math.Clamp(this.carScroll, Math.max(0, cardTop + CAR_LIST.cardHeight - CAR_LIST.height), cardTop);
+          this.drawGarage();
+        }, playerProgress.money >= price, COLOR.accent);
     } else if (condition !== undefined) {
       this.button(916, 575, 308, 58, condition === 'broken' ? 'Нужен ремонт' : 'ИГРАТЬ →',
         () => this.startTrip(), condition !== 'broken', COLOR.accent);
