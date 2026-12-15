@@ -312,7 +312,8 @@ export const CIVILIAN_TRAFFIC = {
   rearSpawnDistance: 16,
   spawnRetrySeconds: 1,
   spawnClearance: 180,
-  startMaxCars: 2,
+  startMaxCars: 4,
+  startSpawnRateMultiplier: 1.5,
   maxCars: 13,
   progression: {
     stepMeters: 3000,
