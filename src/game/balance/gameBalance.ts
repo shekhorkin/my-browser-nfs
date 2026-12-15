@@ -91,7 +91,7 @@ export const ROAD_ASPHALT_BOTTOM = 628;
 export const ROAD_LANE_COUNT = 3;
 // Скорость перемещения по миру относительно показаний приборов и расчёта двигателя.
 export const WORKSHOP_MOVEMENT_SCALE = 3.5;
-export const OPEN_WORLD_MOVEMENT_SCALE = WORKSHOP_MOVEMENT_SCALE / 1.5;
+export const OPEN_WORLD_MOVEMENT_SCALE = WORKSHOP_MOVEMENT_SCALE / 1.5 * 1.2;
 // Монеты заданий: размеры и зазоры — мировые пиксели, интервалы — секунды.
 export const MISSION_COINS = {
   diameter: 52,

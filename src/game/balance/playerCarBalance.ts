@@ -203,8 +203,8 @@ export const PLAYER_CARS = {
       { xRatio: 0.31, yRatio: -0.34 },
       { xRatio: 0.31, yRatio: 0.34 },
     ],
-    maxKmh: 135,
-    accelerationMultiplier: 1.6,
+    maxKmh: 205,
+    accelerationMultiplier: 2,
     shiftSeconds: 0.4,
   },
 } as const satisfies Record<string, CarPerformance & {

@@ -49,8 +49,7 @@ const SPEED_BUFF_COIN = { texture: 'mission-speed-coin', url: speedCoinUrl, mess
 const REPAIR_COIN = { texture: 'repair-coin', url: repairCoinUrl, message: '' };
 const SHOT_COIN = { texture: 'shot-coin', url: shotCoinUrl, message: '' };
 const DESTRUCTION_COIN = { texture: 'mission-destruction-coin', url: destructionCoinUrl, message: '' };
-const DESTRUCTION = { seconds: 30, firstTarget: 10, step: 2, maxTarget: 30, shotSpawnRate: 3, trafficMultiplier: 2 } as const;
-const TEMP_DESTRUCTION_FROM_START = true; // Remove this flag and its check in canSpawnDestruction to restore the normal unlock.
+const DESTRUCTION = { seconds: 30, firstTarget: 10, step: 2, maxTarget: 30, shotSpawnRate: 6, trafficMultiplier: 2 } as const;
 const SHOT_COIN_UNLOCK_CAR = 'boss-6';
 const BOSS_FIRE = { car: 'boss-7', capacity: 3, interval: 6, chance: 0.5, warning: 1, shakeRatio: 0.5 } as const;
 const BOSS_SHOT_HIT = { damage: 20, speedLossRatio: 0.1, seconds: 0.18, amplitude: 1 };
@@ -1067,8 +1066,7 @@ export class OpenWorldScene extends Phaser.Scene {
       else if (this.destructionMission.remainingSeconds <= 0 || this.player.isEngineBroken) this.finishDestruction(false);
       return;
     }
-    const canSpawnDestruction = playerProgress.ownedCars[SHOT_COIN_UNLOCK_CAR] !== undefined
-      || (TEMP_DESTRUCTION_FROM_START && !firstBossWon);
+    const canSpawnDestruction = playerProgress.ownedCars[SHOT_COIN_UNLOCK_CAR] !== undefined;
     if ((!firstBossWon && !canSpawnDestruction) || this.timeAttackIntro || this.isBossCinematicActive) return;
     if (this.laneTutorial || this.challengeTutorial || this.crashTutorial || this.race) return;
     const beforeFront = getCarFrontX(playerBefore);
