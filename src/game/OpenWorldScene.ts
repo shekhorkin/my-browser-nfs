@@ -1,3 +1,4 @@
+import type { MobileControls } from './MobileControls';
 import Phaser from 'phaser';
 import { PlayerCar } from './PlayerCar';
 import { Dashboard } from './Dashboard';
@@ -241,7 +242,33 @@ export class OpenWorldScene extends Phaser.Scene {
     Dashboard.preload(this);
   }
 
+  private mobile?: MobileControls;
+
+  private held(direction: 'up' | 'down' | 'left' | 'right'): boolean {
+    return this.cursors[direction].isDown || !!this.mobile?.held(direction);
+  }
+
+  private updateControls(): void {
+    const controls = this.mobile;
+    if (!controls) return;
+    controls.show(this.wagerOverlay ? 'none' : this.isPaused ? 'break' : 'drive');
+    if (this.wagerOverlay || this.isPaused) return;
+    const driving = this.workshopDeparture === 'driving' && this.tripStartElapsed === null
+      && !this.player.isEngineBroken && !this.isBossCinematicActive;
+    const challenge = !!this.bossApproach && this.bossApproach.besideSeconds >= BOSS_APPROACH.previewSeconds;
+    let fire = this.manualCharges;
+    if (this.testFireKey && playerProgress.selectedCar === 'starter-nissan') fire = Infinity; // TEMP_STARTER_FIRE
+    controls.layout(driving, challenge, playerProgress.transmissionMode === 'manual',
+      this.canUseSlowMotion ? this.slowMotionRemaining : 0,
+      driving && !this.timeAttackIntro && !this.speedBuffRemaining ? this.nitroCharges : 0,
+      driving ? fire : 0);
+  }
+
   create(): void {
+    const controls: MobileControls | undefined = this.registry?.get('controls');
+    this.mobile = controls?.enabled ? controls : undefined;
+    controls?.show('none');
+    if (controls) this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => controls.show('tools'));
     const width = GAME_VIEW_WIDTH;
     const height = GAME_VIEW_HEIGHT;
     this.cameras.main.setOrigin(0, 0).setZoom(GAME_RENDER_SCALE);
@@ -418,7 +445,7 @@ export class OpenWorldScene extends Phaser.Scene {
       resolution: GAME_RENDER_SCALE,
       fontFamily: 'system-ui, sans-serif', fontSize: '17px', color: '#eef4fb',
     }).setOrigin(0.5);
-    this.bossTimerPanel = this.add.container(width - 32 - hintButtonSize - bossTimerWidth, 20,
+    this.bossTimerPanel = this.add.container(width - 32 - (this.mobile ? 88 : hintButtonSize) - bossTimerWidth, 20,
       [bossTimerBackground, this.bossTimerText]).setScrollFactor(0).setDepth(HUD_DEPTH).setVisible(false);
     const hintButtonBackground = this.add.graphics()
       .fillStyle(0x08121c, 0.9).fillRoundedRect(0, 0, hintButtonSize, hintButtonSize, 12)
@@ -448,7 +475,7 @@ export class OpenWorldScene extends Phaser.Scene {
       fontFamily: 'system-ui, sans-serif', fontSize: '18px', color: '#bceaff',
       backgroundColor: '#08121c', padding: { x: 8, y: 4 },
     }).setOrigin(1, 1).setScrollFactor(0).setDepth(HUD_DEPTH).setVisible(false);
-    this.balanceText = this.add.text(width - 20, height - 20, '', {
+    this.balanceText = this.add.text(this.mobile ? 410 : width - 20, this.mobile ? 60 : height - 20, '', {
       resolution: GAME_RENDER_SCALE,
       fontFamily: 'system-ui, sans-serif', fontSize: '20px', color: '#ffffff',
       backgroundColor: '#0f172a', padding: { x: 10, y: 6 },
@@ -526,23 +553,25 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   update(_time: number, delta: number): void {
-    const menuPressed = Phaser.Input.Keyboard.JustDown(this.menuKey);
-    const pausePressed = Phaser.Input.Keyboard.JustDown(this.pauseKey);
-    const restartPressed = Phaser.Input.Keyboard.JustDown(this.restartKey);
-    const shiftUp = Phaser.Input.Keyboard.JustDown(this.shiftUpKey);
-    const shiftDown = Phaser.Input.Keyboard.JustDown(this.shiftDownKey);
+    this.updateControls();
+    const firePressed = (this.fireKey && Phaser.Input.Keyboard.JustDown(this.fireKey)) || this.mobile?.take('fire');
+    const menuPressed = Phaser.Input.Keyboard.JustDown(this.menuKey) || this.mobile?.take('menu');
+    const pausePressed = Phaser.Input.Keyboard.JustDown(this.pauseKey) || this.mobile?.take('pause') || this.mobile?.pauseRequested;
+    const restartPressed = Phaser.Input.Keyboard.JustDown(this.restartKey) || this.mobile?.take('restart');
+    const shiftUp = Phaser.Input.Keyboard.JustDown(this.shiftUpKey) || !!this.mobile?.take('shiftUp');
+    const shiftDown = Phaser.Input.Keyboard.JustDown(this.shiftDownKey) || !!this.mobile?.take('shiftDown');
     const markerLightsPressed = Phaser.Input.Keyboard.JustDown(this.markerLightsKey);
-    const slowMotionPressed = Phaser.Input.Keyboard.JustDown(this.slowMotionKey);
+    const slowMotionPressed = Phaser.Input.Keyboard.JustDown(this.slowMotionKey) || this.mobile?.take('slowMotion');
     // TEMP_STARTER_FIRE start: remove this block and both marked key lines to remove manual fire.
     if (playerProgress.selectedCar === 'starter-nissan' && this.testFireKey
-      && Phaser.Input.Keyboard.JustDown(this.testFireKey) && this.workshopDeparture === 'driving'
+      && firePressed && this.workshopDeparture === 'driving'
       && this.tripStartElapsed === null && !this.player.isEngineBroken && !this.isPaused
       && !this.wagerOverlay && !this.isBossCinematicActive && !this.shotsLeft) this.shotsLeft = SHOT.count;
     // TEMP_STARTER_FIRE end
-    const nitroPressed = Phaser.Input.Keyboard.JustDown(this.nitroKey);
+    const nitroPressed = Phaser.Input.Keyboard.JustDown(this.nitroKey) || this.mobile?.take('nitro');
     const garagePressed = Phaser.Input.Keyboard.JustDown(this.garageKey);
-    const acceptBossPressed = Phaser.Input.Keyboard.JustDown(this.acceptBossKey);
-    const refuseBossPressed = Phaser.Input.Keyboard.JustDown(this.refuseBossKey);
+    const acceptBossPressed = Phaser.Input.Keyboard.JustDown(this.acceptBossKey) || this.mobile?.take('acceptBoss');
+    const refuseBossPressed = Phaser.Input.Keyboard.JustDown(this.refuseBossKey) || this.mobile?.take('refuseBoss');
     // Забираем нажатия и в окне ставки, чтобы они не выполнились после закрытия.
     if (this.wagerOverlay) {
       if (menuPressed) {
@@ -562,7 +591,8 @@ export class OpenWorldScene extends Phaser.Scene {
     }
     if (pausePressed) {
       this.isPaused = !this.isPaused;
-      this.pauseOverlay.setVisible(this.isPaused);
+      this.pauseOverlay.setVisible(this.isPaused && !this.mobile);
+      this.updateControls();
       this.updateRoadFocusDot();
       if (this.isPaused) this.cameras.main.shakeEffect.reset();
     }
@@ -580,7 +610,7 @@ export class OpenWorldScene extends Phaser.Scene {
       this.slowMotionActive = !this.slowMotionActive;
     }
 
-    if (this.hasManualFire && this.fireKey && Phaser.Input.Keyboard.JustDown(this.fireKey)
+    if (this.hasManualFire && firePressed
       && this.manualCharges > 0 && this.workshopDeparture === 'driving' && this.tripStartElapsed === null
       && !this.player.isEngineBroken && !this.isBossCinematicActive) {
       this.manualCharges--;
@@ -705,16 +735,16 @@ export class OpenWorldScene extends Phaser.Scene {
     this.updateDriftSmoke(seconds);
     this.drawDriftSmoke();
     const allowSpawning = !this.laneTutorial && !this.challengeTutorial && (this.race?.allowSpawning ?? true);
-    const gas = this.cursors.up.isDown;
-    const brake = this.cursors.down.isDown;
+    const gas = this.held('up');
+    const brake = this.held('down');
     if (playerProgress.transmissionMode === 'automatic') {
       // Автомат управляет только передачами; A/Z не вмешиваются в его работу.
       shiftUp = !this.player.isEngineBroken && gas && !brake
         && (this.player.currentGear === 'N' || this.player.shouldShiftUp);
       shiftDown = !this.player.isEngineBroken && !shiftUp && this.player.shouldShiftDown;
     }
-    const laneUp = this.cursors.left.isDown;
-    const laneDown = this.cursors.right.isDown;
+    const laneUp = this.held('left');
+    const laneDown = this.held('right');
     const previousGear = this.player.currentGear;
     const shiftKmh = Math.abs(this.player.currentSpeed) / PIXELS_PER_METER * KMH_PER_MPS;
     const laneDirection = this.bossApproach || laneUp === laneDown ? null : laneUp ? -1 : 1;
@@ -1509,7 +1539,7 @@ export class OpenWorldScene extends Phaser.Scene {
   private updateWorkshopDeparture(seconds: number): number {
     const settings = WORKSHOP_DEPARTURE;
     if (this.workshopDeparture === 'waiting') {
-      if (!this.cursors.up.isDown || this.player.isEngineBroken) {
+      if (!this.held('up') || this.player.isEngineBroken) {
         this.player.updateWaiting(seconds, false);
         this.updateCamera(seconds);
         return 0;
@@ -1656,7 +1686,7 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private updateLaunchTutorial(seconds: number, shiftUp: boolean): boolean {
-    const gas = this.cursors.up.isDown;
+    const gas = this.held('up');
     if (this.launchTutorial === 'rev') {
       this.player.updateWaiting(seconds, gas);
       // Раннее нажатие A не переносим на следующий шаг: сначала игрок должен увидеть подсказку.
@@ -1955,7 +1985,7 @@ export class OpenWorldScene extends Phaser.Scene {
         let contactSpeed = leaderSpeed;
         if (regularDrive && obstacle.car && !this.player.isEngineBroken) {
           contactSpeed = obstacle.car.pushFromBehind(follower.after.speedX, firstImpact,
-            this.cursors.up.isDown && !this.cursors.down.isDown);
+            this.held('up') && !this.held('down'));
           obstacle.after = obstacle.car.state;
         }
         this.player.limitForwardSpeed(contactSpeed / OPEN_WORLD_MOVEMENT_SCALE);
@@ -2295,7 +2325,7 @@ export class OpenWorldScene extends Phaser.Scene {
         this.crashTutorial = null;
         if (opponent) opponent.setTutorialSpeed(opponent.state.speedX / OPEN_WORLD_MOVEMENT_SCALE / PIXELS_PER_METER * KMH_PER_MPS);
         if (remaining > 0) {
-          this.player.update(remaining, this.cursors.up.isDown, this.cursors.down.isDown, false, false);
+          this.player.update(remaining, this.held('up'), this.held('down'), false, false);
           opponent?.update(remaining, this.cameras.main.scrollX, this.viewWidth, this.getPlayerTrafficState(), undefined, false);
           this.updateCollisionShakes(remaining);
           this.updateCamera(remaining);
@@ -2457,8 +2487,8 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private getPlayerTrafficState(): TrafficPlayerState {
-    const gas = this.cursors.up.isDown;
-    const brake = this.cursors.down.isDown;
+    const gas = this.held('up');
+    const brake = this.held('down');
     return {
       x: this.player.body.x, y: this.player.body.y,
       speedX: this.player.currentSpeed * OPEN_WORLD_MOVEMENT_SCALE,
@@ -2787,10 +2817,10 @@ export class OpenWorldScene extends Phaser.Scene {
     }
     const damageMessage = this.player.isEngineBroken
       ? (this.player.currentSpeed === 0 ? 'Машина сломана. Нужен ремонт' : 'Двигатель повреждён. Машина останавливается') : '';
-    const departureMessage = this.workshopDeparture === 'waiting' ? 'Нажми ↑, чтобы выехать.' : '';
+    const departureMessage = this.workshopDeparture === 'waiting' ? (this.mobile ? 'Нажми «Газ», чтобы выехать.' : 'Нажми ↑, чтобы выехать.') : '';
     const bossMessage = this.bossApproach
       ? this.bossApproach.besideSeconds >= BOSS_APPROACH.previewSeconds
-        ? `${this.bossApproach.boss.nickname ?? this.bossApproach.boss.name}\nE — начать · Q — отказаться` : this.bossApproach.boss.name
+        ? `${this.bossApproach.boss.nickname ?? this.bossApproach.boss.name}${this.mobile ? '' : '\nE — начать · Q — отказаться'}` : this.bossApproach.boss.name
       : this.bossRace && this.bossVictoryRemaining !== null ? `${this.bossRace.name} теперь в гараже` : '';
     const message = this.player.isEngineBroken ? damageMessage
       : [departureMessage, tutorialMessage, this.race?.message, bossMessage, this.rewardNoticeRemaining > 0
@@ -2835,14 +2865,14 @@ export class OpenWorldScene extends Phaser.Scene {
     this.timedMissionPanel?.setVisible(activeMission !== null);
     this.missionTitle?.setText(destruction ? `МАШИНЫ ${destruction.destroyed}/${destruction.target}` : 'ВРЕМЯ');
     if (activeMission) this.timedMissionText?.setText(`${activeMission.remainingSeconds.toFixed(1).replace('.', ',')} с`);
-    const showSlowMotion = this.hasSlowMotion && this.workshopDeparture === 'driving';
+    const showSlowMotion = !this.mobile && this.hasSlowMotion && this.workshopDeparture === 'driving';
     this.slowMotionText?.setVisible(showSlowMotion);
     if (showSlowMotion) {
       this.slowMotionText?.setText(`T · ${this.isSlowingTime ? 'Замедлено' : 'Замедление'} · ${this.slowMotionRemaining.toFixed(1).replace('.', ',')} с`);
     }
     const showNitro = playerProgress.selectedCar === 'boss-5' && this.workshopDeparture === 'driving';
     const showFire = this.hasManualFire && this.workshopDeparture === 'driving';
-    this.speedBuffPanel?.setVisible(this.speedBuffRemaining > 0 || showNitro || showFire);
+    this.speedBuffPanel?.setVisible(this.speedBuffRemaining > 0 || (!this.mobile && (showNitro || showFire)));
     if (this.speedBuffRemaining > 0) {
       this.speedBuffTitle?.setText(`БУСТ +${SPEED_BUFF.maxSpeedBonusKmh} км/ч`);
       this.speedBuffText?.setText(`${this.speedBuffRemaining.toFixed(1).replace('.', ',')} с`);
@@ -2894,7 +2924,7 @@ export class OpenWorldScene extends Phaser.Scene {
         : `Цель: восстановить ${PLAYER_CARS[recoveryId].name}\nНакопи $${CAR_REPAIR_PRICE_DOLLARS}: сейчас $${playerProgress.money.toLocaleString('ru-RU')}\nG — гараж`
       : '';
     this.recoveryGoalText?.setText(goal).setVisible(goal.length > 0);
-    this.garageButton?.setVisible(this.canFinishTrip());
+    this.garageButton?.setVisible(!this.mobile && this.canFinishTrip());
     const camera = this.cameras.main;
     // Переиспользуем одни и те же участки дороги в обоих направлениях.
     const firstTile = Math.floor(camera.scrollX / this.tileWidth) - 1;
@@ -2908,7 +2938,7 @@ export class OpenWorldScene extends Phaser.Scene {
     });
     this.dashboard.update();
     this.dashboard.setRpmHighlighted(this.launchTutorial !== 'done');
-    const hintsAvailable = this.workshopDeparture === 'driving' && this.launchTutorial === 'done'
+    const hintsAvailable = !this.mobile && this.workshopDeparture === 'driving' && this.launchTutorial === 'done'
       && !this.laneTutorial && !this.challengeTutorial && !this.crashTutorial;
     if (!hintsAvailable) this.hintsPinned = this.hintsHovered = false;
     this.hintsButton?.setVisible(hintsAvailable);

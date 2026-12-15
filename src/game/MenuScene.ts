@@ -48,9 +48,11 @@ export class MenuScene extends Phaser.Scene {
     this.repairDialog = null;
     this.carScroll = 0;
     this.input.on('wheel', this.scrollCars, this);
+    this.input.on('pointermove', this.swipeCars, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.closeRepairDialog();
       this.input.off('wheel', this.scrollCars, this);
+      this.input.off('pointermove', this.swipeCars, this);
       this.listCamera = undefined;
       this.balanceTween?.stop();
       this.balanceTween = undefined;
@@ -172,7 +174,7 @@ export class MenuScene extends Phaser.Scene {
         playerProgress.transmissionMode === mode ? COLOR.accent : COLOR.button);
     });
     this.text(916, 546, playerProgress.transmissionMode === 'manual'
-      ? 'A — выше · Z — ниже' : 'Газ и тормоз — под твоим контролем', 12, TEXT.muted);
+      ? 'A / + выше · Z / − ниже' : 'Газ и тормоз — под твоим контролем', 12, TEXT.muted);
     const starterId = SHOP_CAR_IDS.find(starter => starter === id);
     if (starterId !== undefined && condition === undefined) {
       const price = PLAYER_CARS[starterId].purchasePriceDollars;
@@ -200,7 +202,8 @@ export class MenuScene extends Phaser.Scene {
       selected ? 0x132d39 : COLOR.panel, selected ? 0x59dbcb : COLOR.border)
       .setInteractive({ hitArea: new Phaser.Geom.Rectangle(0, 0, CAR_LIST.width, CAR_LIST.cardHeight),
         hitAreaCallback: Phaser.Geom.Rectangle.Contains, useHandCursor: true })
-      .on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      .on('pointerup', (pointer: Phaser.Input.Pointer) => {
+        if (pointer.getDistance() > 12 * GAME_RENDER_SCALE) return;
         const point = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
         if (point.y < CAR_LIST.y || point.y > CAR_LIST.y + CAR_LIST.height) return;
         this.viewedCar = id;
@@ -215,13 +218,24 @@ export class MenuScene extends Phaser.Scene {
     this.text(60, y + 113, status, 10, condition === 'healthy' ? TEXT.teal : TEXT.yellow);
   }
 
+  private swipeCars(pointer: Phaser.Input.Pointer): void {
+    if (!pointer.isDown || !pointer.wasTouch || this.repairDialog) return;
+    const start = this.cameras.main.getWorldPoint(pointer.downX, pointer.downY);
+    if (start.x < 32 || start.x > 282 || start.y < CAR_LIST.y || start.y > CAR_LIST.y + CAR_LIST.height) return;
+    this.moveList((pointer.prevPosition.y - pointer.y) / GAME_RENDER_SCALE);
+  }
+
   private scrollCars(pointer: Phaser.Input.Pointer, _objects: Phaser.GameObjects.GameObject[], _dx: number, dy: number): void {
     if (this.repairDialog) return;
     const point = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
     if (point.x < 32 || point.x > 282 || point.y < CAR_LIST.y || point.y > CAR_LIST.y + CAR_LIST.height) return;
+    this.moveList(dy * 0.5);
+  }
+
+  private moveList(distance: number): void {
     const contentHeight = this.garageCars.length * (CAR_LIST.cardHeight + CAR_LIST.gap) - CAR_LIST.gap;
     const maximum = Math.max(0, contentHeight - CAR_LIST.height);
-    this.carScroll = Phaser.Math.Clamp(this.carScroll + dy * 0.5, 0, maximum);
+    this.carScroll = Phaser.Math.Clamp(this.carScroll + distance, 0, maximum);
     if (this.listCamera) this.listCamera.scrollY = CAR_LIST.y + this.carScroll;
     if (this.scrollThumb) this.scrollThumb.y = CAR_LIST.y + this.carScroll / Math.max(1, maximum)
       * (CAR_LIST.height - this.scrollThumbHeight);

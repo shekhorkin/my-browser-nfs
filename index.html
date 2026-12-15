@@ -2,13 +2,49 @@
 <html lang="ru">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="theme-color" content="#111827" />
     <title>Game Dev Starter</title>
   </head>
   <body>
     <main id="app">
       <div id="game"></div>
+      <div id="controls" hidden>
+        <div id="tools">
+          <button id="touch-mode"></button>
+          <button class="fullscreen" aria-label="Полный экран">⛶</button>
+        </div>
+        <div id="drive" hidden>
+          <button id="pause" data-action="pause" aria-label="Пауза">Ⅱ</button>
+          <div id="steering">
+            <button data-hold="left">←</button><button data-hold="right">→</button>
+          </div>
+          <div id="pedals">
+            <button data-hold="down">Тормоз</button><button data-hold="up">Газ</button>
+          </div>
+          <div id="gears">
+            <button data-action="shiftDown">−</button><button data-action="shiftUp">+</button>
+          </div>
+          <div id="powers">
+            <button data-action="slowMotion"></button>
+            <button data-action="nitro"></button>
+            <button data-action="fire"></button>
+          </div>
+          <div id="challenge">
+            <button data-action="acceptBoss">Начать</button>
+            <button data-action="refuseBoss">Отказаться</button>
+          </div>
+        </div>
+        <div id="break" hidden>
+          <strong>ПАУЗА</strong>
+          <button data-action="pause">Продолжить</button>
+          <button data-action="restart">Заново</button>
+          <button data-action="menu">В гараж</button>
+          <button class="fullscreen">Полный экран</button>
+        </div>
+        <div id="rotate" hidden>Поверните телефон горизонтально</div>
+      </div>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
