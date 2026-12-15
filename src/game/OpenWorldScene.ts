@@ -10,8 +10,8 @@ import { getMissionCoinPickupTime } from './missionCoinPickup';
 import { playerProgress } from './playerProgress';
 import { PLAYER_CARS } from './balance/playerCarBalance';
 import { OpenWorldRace, getCarFrontX, isRaceAlignmentReady } from './OpenWorldRace';
-import { getRearEndPositionLimit, getRearEndImpact, isRearEndContact, getRearEndCorners, getSideContact,
-  isHitFromBehind, areCarsSeparated, sweepContact } from './rearEndCollision';
+import { getRearEndPositionLimit, getRearEndImpact, getRearEndCorners, getSideContact,
+  areCarsSeparated, sweepContact } from './rearEndCollision';
 import { preloadCars, TRAFFIC_SPRITES, getCarSize, setCarSprite, RARE_TRUCK_SPRITE } from './carSprites';
 import {
   GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE,
@@ -747,22 +747,11 @@ export class OpenWorldScene extends Phaser.Scene {
         if (areCarsSeparated(bossBefore.state, before, REAR_END_IMPACT.contactReleaseGap)) race.opponentContacts.delete(body);
         const contact = sweepContact(bossBefore.state, after, before, now);
         if (!contact) return;
-        if (trafficCar) {
-          if (Math.abs(contact.normal.y) > Math.abs(contact.normal.x)) {
-            const bossTurns = Math.abs(after.y - bossBefore.state.y) >= Math.abs(now.y - before.y);
-            if (bossTurns) racingBoss.returnFromSideImpact(bossBefore.state, contact.time, contact.normal.y);
-            else trafficCar.returnFromSideImpact(before, contact.time, -contact.normal.y);
-            if (!race.opponentContacts.has(body)) racingBoss.limitRaceSpeed(after.speedX * (1 - SIDE_IMPACT.speedLossRatio));
-          } else if (contact.normal.x > 0) {
-            const limit = getRearEndPositionLimit(bossBefore.state, after, before, now);
-            if (limit !== null) {
-              racingBoss.body.x = Math.min(after.x, limit);
-              racingBoss.limitRaceSpeed(now.speedX);
-            }
-          } else {
-            const limit = getRearEndPositionLimit(before, now, bossBefore.state, after);
-            if (limit !== null) trafficCar.brakeAfterCrash(limit, after.speedX);
-          }
+        if (trafficCar && Math.abs(contact.normal.y) > Math.abs(contact.normal.x)) {
+          const bossTurns = Math.abs(after.y - bossBefore.state.y) >= Math.abs(now.y - before.y);
+          if (bossTurns) racingBoss.returnFromSideImpact(bossBefore.state, contact.time, contact.normal.y);
+          else trafficCar.returnFromSideImpact(before, contact.time, -contact.normal.y);
+          if (!race.opponentContacts.has(body)) racingBoss.limitRaceSpeed(after.speedX * (1 - SIDE_IMPACT.speedLossRatio));
         }
         if (race.opponentContacts.has(body)) return;
         race.opponentContacts.add(body);
@@ -783,7 +772,6 @@ export class OpenWorldScene extends Phaser.Scene {
       if (this.bossApproach) this.endBossApproach(false);
       this.updateCamera(0);
     }
-    this.resolveTrafficRearEnds(trafficBefore);
     if (buffWasActive && (!bossCinematicWasActive || this.player.isEngineBroken)) this.updateSpeedBuff(seconds);
     if (!bossCinematicWasActive) racingBoss?.advanceBossBuff(seconds);
     this.tripSeconds += seconds;
@@ -983,7 +971,7 @@ export class OpenWorldScene extends Phaser.Scene {
 
   private updateMissionCoins(seconds: number, playerBefore: TrafficPlayerState,
     bossBefore?: { car: TrafficCar; state: TrafficPlayerState }): void {
-    if (!playerProgress.hasFinishedBossRace || this.workshopDeparture !== 'driving' || this.tripStartElapsed !== null
+    if (this.workshopDeparture !== 'driving' || this.tripStartElapsed !== null
       || this.launchTutorial !== 'done') return;
     this.coinNoticeRemaining = Math.max(0, this.coinNoticeRemaining - seconds);
     if (this.coinGlow || this.repairGlow) {
@@ -993,11 +981,12 @@ export class OpenWorldScene extends Phaser.Scene {
       this.repairGlow?.setAlpha(alpha);
     }
     this.updateCoinFlashes(seconds);
-    if (!this.player.isEngineBroken || bossBefore) {
-      this.updateBuffCoin(seconds, playerBefore, bossBefore);
-      this.updateBuffCoin(seconds, playerBefore, bossBefore, true);
-    }
-    if (this.timeAttackIntro || this.isBossCinematicActive) return;
+    const firstBossWon = playerProgress.ownedCars['boss-rustlab'] !== undefined;
+    const secondBossWon = playerProgress.ownedCars['boss-5'] !== undefined;
+    const racingBoss = this.race?.phase === 'racing' ? this.bossRace?.skin : undefined;
+    this.updateBuffCoin(seconds, playerBefore, bossBefore, false, firstBossWon || racingBoss === 'boss-rustlab');
+    this.updateBuffCoin(seconds, playerBefore, bossBefore, true, secondBossWon || racingBoss === 'boss-5');
+    if (!firstBossWon || this.timeAttackIntro || this.isBossCinematicActive) return;
     if (this.laneTutorial || this.challengeTutorial || this.crashTutorial || this.race) return;
     const beforeFront = getCarFrontX(playerBefore);
     const afterFront = getCarFrontX(this.getPlayerTrafficState());
@@ -1099,12 +1088,20 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private updateBuffCoin(seconds: number, playerBefore: TrafficPlayerState,
-    bossBefore?: { car: TrafficCar; state: TrafficPlayerState }, repair = false): void {
+    bossBefore?: { car: TrafficCar; state: TrafficPlayerState }, repair = false, available = true): void {
     const coinKey = repair ? 'repairCoin' : 'buffCoin';
     const timer = repair ? 'repairSpawnRemaining' : 'buffSpawnRemaining';
     const glow = repair ? 'repairGlow' : 'coinGlow';
     const interval = repair ? REPAIR_BUFF.intervalMultiplier : 1;
     const color = repair ? REPAIR_BUFF.color : SPEED_BUFF.color;
+    if (!available) {
+      this[coinKey]?.image.destroy();
+      this[coinKey] = null;
+      this[glow]?.destroy();
+      this[glow] = undefined;
+      this[timer] = SPEED_BUFF.firstSpawnSeconds * interval;
+      return;
+    }
     if (this[coinKey]) {
       const coin = this[coinKey];
       const radius = coin.diameter * MISSION_COINS.pickupRadiusRatio;
@@ -1142,7 +1139,7 @@ export class OpenWorldScene extends Phaser.Scene {
       this[timer] = Phaser.Math.FloatBetween(SPEED_BUFF.spawnMinSeconds, SPEED_BUFF.spawnMaxSeconds) * interval;
       return;
     }
-    if (this.player.currentSpeed <= 0) return;
+    if (this.player.isEngineBroken || this.player.currentSpeed <= 0) return;
     this[timer] = Math.max(0, this[timer] - seconds);
     if (this[timer] > 0) return;
     this[timer] = MISSION_COINS.retrySeconds;
@@ -1652,87 +1649,83 @@ export class OpenWorldScene extends Phaser.Scene {
     this.cameras.main.shake(SIDE_IMPACT.cameraSeconds * 1000, SIDE_IMPACT.cameraIntensity, true);
   }
 
-  private resolveTrafficRearEnds(
-    before: { car: TrafficCar; body: Phaser.GameObjects.Image; state: TrafficPlayerState }[]
-  ): void {
-    const traffic = before.filter(({ car, body }) => car.isCivilian && car.body === body
-      && car !== this.race?.opponent && car !== this.bossApproach?.car
-      && car !== this.challengeTutorial?.opponent && !this.laneTutorial?.cars.includes(car))
-      .sort((a, b) => b.state.x - a.state.x);
-    // Сначала ограничиваем передние машины: следующие упираются в их фактические бамперы.
-    for (let i = 1; i < traffic.length; i++) {
-      const follower = traffic[i];
-      const after = follower.car.state;
-      const travel = after.x - follower.state.x;
-      if (travel <= 0) continue;
-      let maximumX = Infinity;
-      let leaderSpeed = 0;
-      for (let j = i - 1; j >= 0; j--) {
-        const leader = traffic[j];
-        const ahead = leader.car.state;
-        if (travel <= ahead.x - leader.state.x) continue;
-        const limit = getRearEndPositionLimit(follower.state, after, leader.state, ahead);
-        if (limit !== null && limit < maximumX) {
-          maximumX = limit;
-          leaderSpeed = ahead.speedX;
-        }
-      }
-      if (maximumX < Infinity) follower.car.brakeAfterCrash(maximumX, leaderSpeed);
-    }
-  }
-
   private resolveRearEndContacts(
     playerBefore: TrafficPlayerState,
     trafficBefore: { car: TrafficCar; body: Phaser.GameObjects.Image; state: TrafficPlayerState }[]
   ): boolean {
+    const opponent = this.race?.opponent ?? this.bossApproach?.car;
+    const regularDrive = !this.laneTutorial && !this.challengeTutorial && !this.isTutorialRace;
     const playerAfter = this.getPlayerTrafficState();
+    const vehicles = [
+      { car: null, body: this.player.body, state: playerBefore, after: playerAfter },
+      ...trafficBefore.filter(entry => entry.car.body === entry.body)
+        .map(entry => ({ ...entry, after: entry.car.state })),
+    ].sort((a, b) => b.state.x - a.state.x);
+    if (regularDrive && playerAfter.y === playerBefore.y) {
+      for (const entry of vehicles) {
+        if (!entry.car || entry.after.y === entry.state.y) continue;
+        const side = getSideContact(entry.state, entry.after, playerBefore, playerAfter);
+        if (!side) continue;
+        entry.car.returnFromSideImpact(entry.state, side.time, side.normalY);
+        if (!this.rearEndContacts.has(entry.body)) {
+          this.applyImpactDamage(Math.abs(entry.state.speedX - playerBefore.speedX));
+          this.rearEndContacts.add(entry.body);
+        }
+        entry.after = entry.car.state;
+      }
+    }
     let touching = false;
-    for (const { car, body, state } of trafficBefore) {
-      // Возрождение бота за экраном не является движением через игрока.
-      if (car.body !== body) continue;
-      const botAfter = car.state;
-      const closingFromBehind = state.x < playerBefore.x && botAfter.x > state.x
-        && botAfter.x - state.x > playerAfter.x - playerBefore.x;
-      const opponent = car === this.race?.opponent || car === this.bossApproach?.car;
-      if (closingFromBehind && !this.laneTutorial && !this.challengeTutorial && !this.isTutorialRace && !opponent) {
-        const limit = getRearEndPositionLimit(state, botAfter, playerBefore, playerAfter);
-        if (limit !== null) {
-          if (!car.isStoppingAfterCrash) {
-            this.applyImpactDamage(state.speedX - playerBefore.speedX);
-            const { cameraSeconds, cameraIntensity } = REAR_END_IMPACT.light;
-            this.cameras.main.shake(cameraSeconds * 1000, cameraIntensity, true);
-          }
-          car.brakeAfterCrash(limit, playerAfter.speedX);
-          continue;
+    for (let i = 1; i < vehicles.length; i++) {
+      const follower = vehicles[i];
+      if (follower.car && this.hitsFromBehind.has(follower.body)
+        && areCarsSeparated(playerBefore, follower.state, REAR_END_IMPACT.contactReleaseGap)) {
+        this.hitsFromBehind.delete(follower.body);
+      }
+      let maximumX = Infinity;
+      let obstacle: typeof follower | undefined;
+      for (let j = i - 1; j >= 0; j--) {
+        const leader = vehicles[j];
+        if (follower.car && !leader.car && !regularDrive) continue;
+        if (follower.car && leader.car
+          && ((!follower.car.isCivilian && follower.car !== opponent)
+            || (!leader.car.isCivilian && leader.car !== opponent)
+            || this.laneTutorial?.cars.includes(follower.car) || this.laneTutorial?.cars.includes(leader.car)
+            || follower.car === this.challengeTutorial?.opponent || leader.car === this.challengeTutorial?.opponent)) continue;
+        const limit = getRearEndPositionLimit(follower.state, follower.after, leader.state, leader.after);
+        if (limit !== null && limit < maximumX) {
+          maximumX = limit;
+          obstacle = leader;
         }
       }
-      if (this.hitsFromBehind.has(body) && areCarsSeparated(playerBefore, state, REAR_END_IMPACT.contactReleaseGap)) {
-        this.hitsFromBehind.delete(body);
+      if (!obstacle) continue;
+      const leaderSpeed = obstacle.after.speedX;
+      if (!follower.car) {
+        if (!this.rearEndContacts.has(obstacle.body)) {
+          const closingKmh = Math.max(0, follower.after.speedX - leaderSpeed)
+            / OPEN_WORLD_MOVEMENT_SCALE / PIXELS_PER_METER * KMH_PER_MPS;
+          this.playCollisionEffect(obstacle.body, closingKmh);
+          this.rearEndContacts.add(obstacle.body);
+        }
+        this.player.limitForwardSpeed(leaderSpeed / OPEN_WORLD_MOVEMENT_SCALE);
+        touching = true;
+      } else {
+        const car = follower.car;
+        if (!obstacle.car && !car.isStoppingAfterCrash && !this.hitsFromBehind.has(follower.body)) {
+          this.hitsFromBehind.add(follower.body);
+          this.applyImpactDamage(follower.state.speedX - playerBefore.speedX);
+          const { cameraSeconds, cameraIntensity } = REAR_END_IMPACT.light;
+          this.cameras.main.shake(cameraSeconds * 1000, cameraIntensity, true);
+        }
+        if (car === opponent) car.limitRaceSpeed(leaderSpeed);
+        else car.brakeAfterCrash(maximumX, leaderSpeed);
       }
-      if (opponent && !this.laneTutorial && !this.challengeTutorial && !this.isTutorialRace && !this.hitsFromBehind.has(body)
-        && isHitFromBehind(playerBefore, playerAfter, state, botAfter)) {
-        this.hitsFromBehind.add(body);
-        this.applyImpactDamage(state.speedX - playerBefore.speedX);
-        const { cameraSeconds, cameraIntensity } = REAR_END_IMPACT.light;
-        this.cameras.main.shake(cameraSeconds * 1000, cameraIntensity, true);
-      }
-      const maximumX = getRearEndPositionLimit(playerBefore, playerAfter, state, botAfter);
-      if (maximumX === null) continue;
-      if (!this.rearEndContacts.has(body)) {
-        // Берём скорости до ограничения от контакта, в единицах спидометра.
-        const closingKmh = Math.max(0, playerAfter.speedX - botAfter.speedX)
-          / OPEN_WORLD_MOVEMENT_SCALE / PIXELS_PER_METER * KMH_PER_MPS;
-        this.playCollisionEffect(body, closingKmh);
-        this.rearEndContacts.add(body);
-      }
-      this.player.body.x = Math.min(this.player.body.x, maximumX);
-      this.player.limitForwardSpeed(botAfter.speedX / OPEN_WORLD_MOVEMENT_SCALE);
-      touching = true;
+      follower.body.x = Math.min(follower.body.x, maximumX);
+      follower.after = follower.car ? follower.car.state : this.getPlayerTrafficState();
     }
     const playerNow = this.getPlayerTrafficState();
     for (const body of this.rearEndContacts) {
       const car = this.traffic.find(candidate => candidate.body === body);
-      if (!car || !isRearEndContact(playerNow, car.state, REAR_END_IMPACT.contactReleaseGap)) {
+      if (!car || areCarsSeparated(playerNow, car.state, REAR_END_IMPACT.contactReleaseGap)) {
         this.rearEndContacts.delete(body);
       }
     }
