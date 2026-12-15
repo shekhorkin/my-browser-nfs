@@ -16,7 +16,7 @@ import { preloadCars, TRAFFIC_SPRITES, getCarSize, setCarSprite, RARE_TRUCK_SPRI
 import {
   GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE,
   LANE_SPACING, ROAD_ASPHALT_TOP, ROAD_ASPHALT_BOTTOM, REAR_END_IMPACT, SIDE_IMPACT, COLLISION_DAMAGE,
-  ROAD_LANE_COUNT, OPEN_WORLD_MOVEMENT_SCALE, OPEN_WORLD_ROAD_BUFFER_TILES, WORKSHOP_DEPARTURE, WORKSHOP_CAMERA,
+  ROAD_LANE_COUNT, OPEN_WORLD_MOVEMENT_SCALE, WORKSHOP_MOVEMENT_SCALE, OPEN_WORLD_ROAD_BUFFER_TILES, WORKSHOP_DEPARTURE, WORKSHOP_CAMERA,
   MISSION_COINS, TIMED_DISTANCE_MISSION, TIME_ATTACK_INTRO, MISSION_FINISH_LINE, SPEED_BUFF, REPAIR_BUFF, SLOW_MOTION, CASH_COINS,
   OPEN_WORLD_DOUBLE_LANE_CHANGE_HOLD_SECONDS,
   OPEN_WORLD_LAUNCH_TUTORIAL, OPEN_WORLD_LANE_TUTORIAL, OPEN_WORLD_CHALLENGE_TUTORIAL,
@@ -48,9 +48,9 @@ const SPEED_BUFF_COIN = { texture: 'mission-speed-coin', url: speedCoinUrl, mess
 const REPAIR_COIN = { texture: 'repair-coin', url: repairCoinUrl, message: '' };
 const SHOT_COIN = { texture: 'shot-coin', url: shotCoinUrl, message: '' };
 const SHOT_COIN_UNLOCK_CAR = 'boss-6';
-const BOSS_FIRE = { car: 'boss-7', capacity: 3, interval: 4, chance: 0.5, warning: 1, hitRatio: 0.5 } as const;
+const BOSS_FIRE = { car: 'boss-7', capacity: 3, interval: 6, chance: 0.5, warning: 1, shakeRatio: 0.5 } as const;
 const BOSS_SHOT_HIT = { damage: 20, speedLossRatio: 0.1, seconds: 0.18, amplitude: 1 };
-const SHOT = { count: 3, interval: 0.5, speed: 3200, length: 12, width: 3.75, color: 0xc98aff };
+const SHOT = { count: 3, interval: 0.5, speed: 3200 / 1.5, length: 12, width: 3.75, color: 0xc98aff };
 type RoadCoin = {
   image: Phaser.GameObjects.Image; lane: number; diameter: number; type: { texture: string; message: string };
 };
@@ -1204,10 +1204,10 @@ export class OpenWorldScene extends Phaser.Scene {
       const hit = !areCarsSeparated(start, playerBefore, 0)
         || sweepContact(start, { ...start, x: shot.x }, playerBefore, player);
       if (hit && !this.player.isEngineBroken) {
-        this.player.applyCollisionDamage(BOSS_SHOT_HIT.damage * BOSS_FIRE.hitRatio);
-        this.player.slowFromSideContact(this.player.currentSpeed * BOSS_SHOT_HIT.speedLossRatio * BOSS_FIRE.hitRatio);
+        this.player.applyCollisionDamage(BOSS_SHOT_HIT.damage);
+        this.player.slowFromSideContact(this.player.currentSpeed * BOSS_SHOT_HIT.speedLossRatio);
         this.startCollisionShake(this.player.body, {
-          seconds: BOSS_SHOT_HIT.seconds, amplitude: BOSS_SHOT_HIT.amplitude * BOSS_FIRE.hitRatio,
+          seconds: BOSS_SHOT_HIT.seconds, amplitude: BOSS_SHOT_HIT.amplitude * BOSS_FIRE.shakeRatio,
         });
       }
       if (!hit && shot.x >= this.cameras.main.scrollX) continue;
@@ -1498,7 +1498,7 @@ export class OpenWorldScene extends Phaser.Scene {
       if (this.workshopRoadProgress === 1 && this.player.currentSpeed >= speedLimit && this.isWorkshopStable(roadY)) {
         this.player.body.y = roadY;
         this.player.body.setAngle(0);
-        this.workshopVelocity = { x: this.player.currentSpeed * OPEN_WORLD_MOVEMENT_SCALE, y: 0 };
+        this.workshopVelocity = { x: this.player.currentSpeed * WORKSHOP_MOVEMENT_SCALE, y: 0 };
         this.workshopYawRate = 0;
         this.player.setBoost();
         finished = true;
@@ -1521,7 +1521,7 @@ export class OpenWorldScene extends Phaser.Scene {
   private updateWorkshopDrift(seconds: number, roadY: number): void {
     const config = WORKSHOP_DEPARTURE.drift;
     const body = this.player.body;
-    const speed = this.player.currentSpeed * OPEN_WORLD_MOVEMENT_SCALE;
+    const speed = this.player.currentSpeed * WORKSHOP_MOVEMENT_SCALE;
     const entering = body.x - this.workshopStartX < WORKSHOP_DEPARTURE.distance;
     const targetY = roadY + (entering ? config.entryOffsetY : 0);
     this.workshopTargetY += (targetY - this.workshopTargetY) * (1 - Math.exp(-config.targetResponse * seconds));

@@ -90,7 +90,8 @@ export const ROAD_ASPHALT_TOP = 312;
 export const ROAD_ASPHALT_BOTTOM = 628;
 export const ROAD_LANE_COUNT = 3;
 // Скорость перемещения по миру относительно показаний приборов и расчёта двигателя.
-export const OPEN_WORLD_MOVEMENT_SCALE = 3.5;
+export const WORKSHOP_MOVEMENT_SCALE = 3.5;
+export const OPEN_WORLD_MOVEMENT_SCALE = WORKSHOP_MOVEMENT_SCALE / 1.5;
 // Монеты заданий: размеры и зазоры — мировые пиксели, интервалы — секунды.
 export const MISSION_COINS = {
   diameter: 52,
@@ -167,8 +168,8 @@ export const WORKSHOP_DEPARTURE = {
   spawnYRatio: 0.8,
   distance: 300,
   exitSpeedKmh: 67.5,
-  speedKmh: 80,
-  accelerationMultiplier: 2.25,
+  speedKmh: 120,
+  accelerationMultiplier: 1.125,
   // Участок автоматического заноса на дороге, в мировых пикселях.
   roadDriftDistance: 600,
   // Длины — мировые пиксели, углы — градусы, response/grip — скорость реакции в 1/с.
