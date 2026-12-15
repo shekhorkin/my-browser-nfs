@@ -102,6 +102,10 @@ export class PlayerCar {
     return this.speed;
   }
 
+  addForwardImpulse(speedGain: number): void {
+    this.speed += speedGain;
+  }
+
   limitForwardSpeed(maximumSpeed: number): void {
     this.speed = Math.min(this.speed, Math.max(0, maximumSpeed));
   }

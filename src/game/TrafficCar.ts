@@ -85,6 +85,56 @@ export class TrafficCar {
   private selfIndex = -1;
   private leaderIndex = -1;
   private isBraking = false;
+  private static readonly flightSeconds = 1;
+  private flightRemaining = 0;
+  private groundShadow?: Phaser.GameObjects.Ellipse;
+  justLanded = false;
+
+  get airborne(): boolean { return this.flightRemaining > 0; }
+
+  launchWreck(): void {
+    if (this.isStoppingAfterCrash) return;
+    this.brakeAfterCrash(this.body.x, this.state.speedX);
+    this.car.setMarkerLights(false);
+    this.flightRemaining = TrafficCar.flightSeconds;
+    this.groundShadow = this.scene.add.ellipse(this.body.x, this.body.y, this.body.displayWidth,
+      this.body.displayHeight, 0x080514, 0.55).setDepth(this.body.depth - 0.1);
+    this.body.setDepth(this.body.depth + 5);
+    for (let i = 0; i < 8; i++) {
+      const angle = Math.PI * 2 * i / 8;
+      const spark = this.scene.add.rectangle(this.body.x, this.body.y, 7, 2, 0xffda73)
+        .setRotation(angle).setDepth(this.body.depth + 1);
+      this.scene.tweens.add({ targets: spark, x: spark.x + Math.cos(angle) * 32,
+        y: spark.y + Math.sin(angle) * 32, alpha: 0, duration: 200, onComplete: () => spark.destroy() });
+    }
+    const smoke = this.scene.add.circle(this.body.x, this.body.y, 9, 0x665862, 0.65).setDepth(this.body.depth);
+    this.scene.tweens.add({ targets: smoke, y: smoke.y - 14, scale: 2.5, alpha: 0,
+      duration: 370, onComplete: () => smoke.destroy() });
+    const flash = this.scene.add.circle(this.body.x, this.body.y, 12, 0xffb040).setDepth(this.body.depth + 1);
+    this.scene.tweens.add({ targets: flash, scale: 3, alpha: 0, duration: 180, onComplete: () => flash.destroy() });
+  }
+
+  private pushedByThrottle = false;
+  private static readonly impactTransfer = 0.35;
+  private static readonly pushMaxKmh = 25;
+
+  pushFromBehind(followerSpeedX: number, firstImpact: boolean, gas: boolean): number {
+    const speed = this.crashSpeed ?? this.tutorialSpeed ?? this.car.currentSpeed;
+    const closing = Math.max(0, followerSpeedX / OPEN_WORLD_MOVEMENT_SCALE - speed);
+    let next = speed + (firstImpact ? closing * TrafficCar.impactTransfer : 0);
+    if (gas && this.crashSpeed !== null && closing > 0) {
+      const pushLimit = TrafficCar.pushMaxKmh / KMH_PER_MPS * PIXELS_PER_METER;
+      next = Math.max(next, Math.min(pushLimit, speed + closing * 0.6));
+      this.pushedByThrottle = next <= pushLimit;
+    }
+    if (this.crashSpeed !== null) this.crashSpeed = next;
+    else if (next > speed) {
+      if (this.tutorialSpeed !== null) this.tutorialSpeed = next;
+      this.car.addForwardImpulse(next - speed);
+    }
+    return next * OPEN_WORLD_MOVEMENT_SCALE;
+  }
+
   private crashSpeed: number | null = null;
   private cutIn?: CutInResponse;
   private refusedChallenge = false;
@@ -336,6 +386,7 @@ export class TrafficCar {
   }
 
   destroy(): void {
+    this.groundShadow?.destroy();
     this.body.destroy();
     this.cutIn?.destroy();
   }
@@ -367,11 +418,32 @@ export class TrafficCar {
     seconds: number, cameraLeft: number, screenWidth: number, player: TrafficPlayerState,
     vehicles: readonly TrafficPlayerState[] = [], allowRespawn = true, selfIndex = -1
   ): void {
+    this.justLanded = false;
     if (this.crashSpeed !== null) {
-      const movement = coast(this.crashSpeed, seconds, OPEN_WORLD_BRAKE_FORCE + OPEN_WORLD_FRICTION);
+      const movement = this.pushedByThrottle ? { speed: this.crashSpeed, distance: this.crashSpeed * seconds }
+        : coast(this.crashSpeed, seconds, OPEN_WORLD_BRAKE_FORCE + OPEN_WORLD_FRICTION);
+      this.pushedByThrottle = false;
       this.crashSpeed = movement.speed;
       this.isBraking = movement.speed > 0;
       this.body.x += movement.distance * OPEN_WORLD_MOVEMENT_SCALE;
+      if (this.groundShadow) {
+        this.flightRemaining = Math.max(0, this.flightRemaining - seconds);
+        this.groundShadow.x = this.body.x;
+        const lift = Math.sin(Math.PI * this.flightRemaining / TrafficCar.flightSeconds);
+        this.body.setOrigin(0.5, 0.5 + lift * 0.85);
+        if (!this.airborne) {
+          this.justLanded = true;
+          this.car.setMarkerLights(true);
+          this.groundShadow.destroy();
+          this.groundShadow = undefined;
+          this.body.setDepth(this.body.depth - 5);
+          for (let i = 0; i < 7; i++) {
+            const spark = this.scene.add.rectangle(this.body.x, this.body.y, 9, 2, 0xffda73).setDepth(this.body.depth + 1);
+            this.scene.tweens.add({ targets: spark, x: spark.x - 20 - Math.random() * 45,
+              y: spark.y + (Math.random() - 0.5) * 40, alpha: 0, duration: 240, onComplete: () => spark.destroy() });
+          }
+        }
+      }
       this.car.updateMarkerLights(seconds);
       return;
     }
