@@ -9,6 +9,7 @@ export const BOSS_ENCOUNTERS: readonly BossEncounter[] = [
   { name: 'Rovek Bracer 88', nickname: 'Клёпка', speedRange: [180, 190], accelerationMultiplier: 1.35, skin: 'boss-rustlab', profile: 'traffic-hatchback-white' },
   { name: 'Veyru Jetline 37', nickname: 'Форсаж', raceSeconds: 45, hasNitro: true, speedRange: [220, 230], accelerationMultiplier: 1.5, skin: 'boss-5', profile: 'traffic-hatchback-white' },
   { name: 'Veyru Splitter 96', raceSeconds: 45, hasNitro: true, speedRange: [240, 250], accelerationMultiplier: 1.6, skin: 'boss-6', profile: 'traffic-hatchback-white' },
+  { name: 'Veyru Recoil', raceSeconds: 45, speedRange: [260, 270], accelerationMultiplier: 1.7, skin: 'boss-7', profile: 'traffic-hatchback-white' },
 ];
 
 export const BOSS_APPROACH = {

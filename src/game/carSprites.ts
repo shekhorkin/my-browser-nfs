@@ -84,6 +84,7 @@ const CAR_BODY_BOUNDS: Record<CarSprite, readonly [number, number, number, numbe
   'shop-sonic': [16, 168, 1503, 700],
   'shop-rustlab': [30, 159, 1477, 737],
   'shop-rustlab2': [27, 151, 1477, 733],
+  'boss-7': [31, 177, 1475, 685],
   'boss-6': [29, 169, 1475, 687],
   'boss-5': [28, 168, 1480, 690],
   'boss-rustlab': [14, 169, 1509, 684],

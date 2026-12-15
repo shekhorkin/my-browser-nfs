@@ -1,3 +1,4 @@
+import boss7Url from '../../assets/cars/Boss7.png';
 import boss6Url from '../../assets/cars/Boss6.png';
 import boss5Url from '../../assets/cars/Boss5.png';
 import boss3Url from '../../assets/cars/Boss3.png';
@@ -175,6 +176,12 @@ export const PLAYER_CARS = {
   'shop-sonic': shopCar('Veyru Pulse 666', sonicUrl, 500, 220, 1.25),
   'shop-rustlab': shopCar('Rovek Rivet RS', rustlabBossUrl, 750, 230, 1.35),
   'shop-rustlab2': shopCar('Rovek Rivet RZ', rust2Url, 1000, 240, 1.45),
+  'boss-7': {
+    ...BUDGET_DRIVETRAIN, name: 'Veyru Recoil', image: boss7Url, maxKmh: 270,
+    accelerationMultiplier: 1.7, shiftSeconds: 0.3,
+    hoodSmokeOutlets: [{ xRatio: 0.42, yRatio: 0 }],
+    transmission: { ...BUDGET_DRIVETRAIN.transmission, finalDrive: 3.2 },
+  },
   'boss-6': {
     ...BUDGET_DRIVETRAIN, name: 'Veyru Splitter 96', image: boss6Url, maxKmh: 250,
     accelerationMultiplier: 1.6, shiftSeconds: 0.3,
