@@ -324,25 +324,31 @@ export class TrafficCar {
     this.targetSpeed = Phaser.Math.Clamp(kmh, 0, this.maximumRaceKmh) / KMH_PER_MPS * PIXELS_PER_METER;
   }
 
+  setBossPerformance(maxKmh: number, accelerationMultiplier: number): void {
+    const { transmission } = this.performance;
+    this.bossRaceMaximumKmh = maxKmh;
+    this.car.setPerformance({
+      ...this.performance,
+      maxKmh,
+      accelerationMultiplier: this.performance.accelerationMultiplier * accelerationMultiplier,
+      transmission: transmission && {
+        ...transmission,
+        finalDrive: transmission.finalDrive * this.performance.maxKmh / maxKmh,
+      },
+    });
+    this.setPreparationSpeed(this.maximumRaceKmh);
+  }
+
   startRace(bossMaximumKmh?: number, bossAccelerationMultiplier = 1): void {
     if (!this.preparation || this.mode === 'race') return;
     this.mode = 'race';
     this.nitroArmed = false;
     this.nitroUses = 0;
-    this.bossRaceMaximumKmh = bossMaximumKmh ?? null;
-    this.setPreparationSpeed(this.maximumRaceKmh);
     if (bossMaximumKmh !== undefined) {
-      const { transmission } = this.performance;
-      this.car.setPerformance({
-        ...this.performance,
-        maxKmh: bossMaximumKmh,
-        accelerationMultiplier: this.performance.accelerationMultiplier * bossAccelerationMultiplier,
-        transmission: transmission && {
-          ...transmission,
-          finalDrive: transmission.finalDrive * this.performance.maxKmh / bossMaximumKmh,
-        },
-      });
+      this.setBossPerformance(bossMaximumKmh, bossAccelerationMultiplier);
       this.car.startDriving(this.car.currentSpeed, true);
+    } else {
+      this.setPreparationSpeed(this.maximumRaceKmh);
     }
     if (this.tutorialRaceMaximumKmh !== null) {
       this.car.setPerformance({ ...this.performance, maxKmh: this.tutorialRaceMaximumKmh,

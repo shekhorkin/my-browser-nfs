@@ -1,4 +1,4 @@
-import { OFFSCREEN_CRASH } from './balance/bossEncounters';
+import { BOSS_START_BOOST, OFFSCREEN_CRASH } from './balance/bossEncounters';
 import type { TrafficCar, TrafficPlayerState } from './TrafficCar';
 import { OPEN_WORLD_RACE_PREPARATION as SETTINGS, OPEN_WORLD_RACE_RULES as RULES, OPEN_WORLD_MOVEMENT_SCALE,
   PIXELS_PER_METER, KMH_PER_MPS } from './balance/gameBalance';
@@ -52,14 +52,15 @@ export class OpenWorldRace {
     readonly opponent: TrafficCar,
     private obstacles: { car: TrafficCar; body: TrafficCar['body'] }[],
     private readonly rollingStartMaximumKmh?: number,
-    bossAccelerationMultiplier?: number,
+    private readonly bossAccelerationMultiplier = 1,
     private readonly durationSeconds: number = RULES.durationSeconds,
   ) {
     this.raceRemaining = durationSeconds;
     opponent.beginPreparation();
     if (rollingStartMaximumKmh !== undefined) {
       this.phase = 'racing';
-      opponent.startRace(rollingStartMaximumKmh, bossAccelerationMultiplier);
+      opponent.startRace(rollingStartMaximumKmh * BOSS_START_BOOST.speedMultiplier,
+        bossAccelerationMultiplier * BOSS_START_BOOST.accelerationMultiplier);
     }
   }
 
@@ -73,7 +74,13 @@ export class OpenWorldRace {
 
   get secondsToBoundary(): number {
     if (this.phase === 'countdown') return this.countdownRemaining;
-    if (this.phase === 'racing') return this.raceRemaining;
+    if (this.phase === 'racing') {
+      const boostRemaining = this.raceRemaining - (this.durationSeconds - BOSS_START_BOOST.seconds);
+      if (this.rollingStartMaximumKmh !== undefined && boostRemaining > 0) {
+        return Math.min(boostRemaining, this.raceRemaining);
+      }
+      return this.raceRemaining;
+    }
     if (this.phase === 'finished') return this.resultRemaining;
     return Infinity;
   }
@@ -109,7 +116,12 @@ export class OpenWorldRace {
       return;
     }
     if (this.phase === 'racing') {
+      const previous = this.raceRemaining;
       this.raceRemaining = Math.max(0, this.raceRemaining - seconds);
+      const boostEnd = this.durationSeconds - BOSS_START_BOOST.seconds;
+      if (this.rollingStartMaximumKmh !== undefined && previous > boostEnd && this.raceRemaining <= boostEnd) {
+        this.opponent.setBossPerformance(this.rollingStartMaximumKmh, this.bossAccelerationMultiplier);
+      }
       if (this.raceRemaining === 0) {
         const lead = this.rollingStartMaximumKmh !== undefined ? frontGap : player.x - rival.x;
         this.finish(lead > 0 ? 'win' : lead < 0 ? 'loss' : 'draw');

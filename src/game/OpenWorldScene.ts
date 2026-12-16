@@ -52,9 +52,9 @@ const SHOT_COIN = { texture: 'shot-coin', url: shotCoinUrl, message: '' };
 const DESTRUCTION_COIN = { texture: 'mission-destruction-coin', url: destructionCoinUrl, message: '' };
 const DESTRUCTION = { seconds: 30, firstTarget: 10, step: 2, maxTarget: 30, shotSpawnRate: 6, trafficMultiplier: 2 } as const;
 const SHOT_COIN_UNLOCK_CAR = 'boss-6';
-const BOSS_FIRE = { car: 'boss-7', capacity: 3, interval: 6, chance: 0.5, warning: 1, shakeRatio: 0.5 } as const;
-const BOSS_SHOT_HIT = { damage: 20, speedLossRatio: 0.1, seconds: 0.18, amplitude: 1 };
-const SHOT = { count: 3, interval: 0.5, speed: 3200 / 1.5, length: 12, width: 3.75, color: 0xc98aff };
+const BOSS_FIRE = { car: 'boss-7', damage: 30, interval: 6, chance: 0.5, warning: 1, shakeRatio: 0.5 } as const;
+const SHOT_HIT = { speedLossRatio: 0.1, seconds: 0.18, amplitude: 1 };
+const SHOT = { capacity: 3, damage: 20, speed: 3200 / 1.5, length: 12, width: 3.75, color: 0xc98aff };
 type RoadCoin = {
   image: Phaser.GameObjects.Image; lane: number; diameter: number; type: { texture: string; message: string };
 };
@@ -114,12 +114,11 @@ export class OpenWorldScene extends Phaser.Scene {
   private shotGlow?: Phaser.GameObjects.Graphics;
   private shotSpawnRemaining = SPEED_BUFF.firstSpawnSeconds * REPAIR_BUFF.intervalMultiplier;
   private crushPauseSeconds = 0;
-  private testFireKey?: Phaser.Input.Keyboard.Key; // TEMP_STARTER_FIRE
   private manualCharges = 0;
   private manualShotsPending = 0;
   private fireKey?: Phaser.Input.Keyboard.Key;
-  private shotsLeft = 0;
-  private shotDelay = 0;
+  private ammoPanel?: Phaser.GameObjects.Container;
+  private ammoText?: Phaser.GameObjects.Text;
   private bossShotTimer: number = BOSS_FIRE.interval;
   private bossShotWarning?: Phaser.GameObjects.Polygon;
   private bossShots: Phaser.GameObjects.Polygon[] = [];
@@ -256,12 +255,10 @@ export class OpenWorldScene extends Phaser.Scene {
     const driving = this.workshopDeparture === 'driving' && this.tripStartElapsed === null
       && !this.player.isEngineBroken && !this.isBossCinematicActive;
     const challenge = !!this.bossApproach && this.bossApproach.besideSeconds >= BOSS_APPROACH.previewSeconds;
-    let fire = this.manualCharges;
-    if (this.testFireKey && playerProgress.selectedCar === 'starter-nissan') fire = Infinity; // TEMP_STARTER_FIRE
     controls.layout(driving, challenge, playerProgress.transmissionMode === 'manual',
       this.canUseSlowMotion ? this.slowMotionRemaining : 0,
       driving && !this.timeAttackIntro && !this.speedBuffRemaining ? this.nitroCharges : 0,
-      driving ? fire : 0);
+      driving && this.hasManualFire ? this.manualCharges : null);
   }
 
   create(): void {
@@ -284,7 +281,7 @@ export class OpenWorldScene extends Phaser.Scene {
     this.bossVictoryRemaining = null;
     this.slowMotionActive = false;
     this.slowMotionRemaining = SLOW_MOTION.capacitySeconds;
-    this.manualCharges = this.hasManualFire ? BOSS_FIRE.capacity : 0;
+    this.manualCharges = playerProgress.selectedCar === BOSS_FIRE.car ? SHOT.capacity : 0;
     this.nitroCharges = playerProgress.selectedCar === 'boss-5' ? BOSS_NITRO.charges : 0;
     this.tripStartMoney = playerProgress.money;
     this.clearMissionCoins();
@@ -394,6 +391,15 @@ export class OpenWorldScene extends Phaser.Scene {
     }).setOrigin(0.5, 0);
     this.timedMissionPanel = this.add.container(width / 2 - 90, 20,
       [missionBackground, this.missionTitle, this.timedMissionText])
+      .setScrollFactor(0).setDepth(HUD_DEPTH).setVisible(false);
+    const ammoBackground = this.add.graphics()
+      .fillStyle(0x08121c, 0.9).fillRoundedRect(0, 0, 108, 72, 12)
+      .lineStyle(1, SHOT.color, 0.85).strokeRoundedRect(0, 0, 108, 72, 12);
+    const ammoIcon = this.add.image(23, 36, SHOT_COIN.texture).setDisplaySize(32, 32);
+    this.ammoText = this.add.text(72, 36, '', {
+      resolution: GAME_RENDER_SCALE, fontFamily: 'system-ui, sans-serif', fontSize: '26px', color: '#eef4fb',
+    }).setOrigin(0.5);
+    this.ammoPanel = this.add.container(width / 2 - 90 - 16 - 108, 20, [ammoBackground, ammoIcon, this.ammoText])
       .setScrollFactor(0).setDepth(HUD_DEPTH).setVisible(false);
     const speedBackground = this.add.graphics()
       .fillStyle(0x08121c, 0.9).fillRoundedRect(0, 0, 180, 72, 12)
@@ -531,8 +537,8 @@ export class OpenWorldScene extends Phaser.Scene {
     this.menuKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.ESC);
     this.restartKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.R);
     this.restartKey.reset();
-    this.fireKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.B).reset();
-    this.testFireKey = this.fireKey; // TEMP_STARTER_FIRE
+    this.fireKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.B);
+    this.fireKey.reset();
     this.nitroKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.N);
     this.nitroKey.reset();
     this.slowMotionKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.T);
@@ -562,12 +568,6 @@ export class OpenWorldScene extends Phaser.Scene {
     const shiftDown = Phaser.Input.Keyboard.JustDown(this.shiftDownKey) || !!this.mobile?.take('shiftDown');
     const markerLightsPressed = Phaser.Input.Keyboard.JustDown(this.markerLightsKey);
     const slowMotionPressed = Phaser.Input.Keyboard.JustDown(this.slowMotionKey) || this.mobile?.take('slowMotion');
-    // TEMP_STARTER_FIRE start: remove this block and both marked key lines to remove manual fire.
-    if (playerProgress.selectedCar === 'starter-nissan' && this.testFireKey
-      && firePressed && this.workshopDeparture === 'driving'
-      && this.tripStartElapsed === null && !this.player.isEngineBroken && !this.isPaused
-      && !this.wagerOverlay && !this.isBossCinematicActive && !this.shotsLeft) this.shotsLeft = SHOT.count;
-    // TEMP_STARTER_FIRE end
     const nitroPressed = Phaser.Input.Keyboard.JustDown(this.nitroKey) || this.mobile?.take('nitro');
     const garagePressed = Phaser.Input.Keyboard.JustDown(this.garageKey);
     const acceptBossPressed = Phaser.Input.Keyboard.JustDown(this.acceptBossKey) || this.mobile?.take('acceptBoss');
@@ -684,7 +684,8 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private get hasManualFire(): boolean {
-    return playerProgress.selectedCar === BOSS_FIRE.car;
+    return playerProgress.ownedCars[SHOT_COIN_UNLOCK_CAR] !== undefined
+      || (this.race?.phase === 'racing' && this.bossRace?.skin === SHOT_COIN_UNLOCK_CAR);
   }
 
   private get hasSlowMotion(): boolean {
@@ -891,8 +892,8 @@ export class OpenWorldScene extends Phaser.Scene {
     this.tripDistanceMeters += Math.max(0, this.player.body.x - trafficPlayer.x)
       / (PIXELS_PER_METER * OPEN_WORLD_MOVEMENT_SCALE);
     const kilometers = Math.floor(this.tripDistanceMeters / SLOW_MOTION.refillMeters) - previousKilometer;
-    if (this.hasManualFire && kilometers > 0) {
-      this.manualCharges = Math.min(BOSS_FIRE.capacity, this.manualCharges + kilometers);
+    if (playerProgress.selectedCar === BOSS_FIRE.car && kilometers > 0) {
+      this.manualCharges = Math.min(SHOT.capacity, this.manualCharges + kilometers);
     }
     if (this.hasSlowMotion) {
       if (kilometers > 0) this.slowMotionRemaining = Math.min(SLOW_MOTION.capacitySeconds,
@@ -1101,8 +1102,9 @@ export class OpenWorldScene extends Phaser.Scene {
     const racingBoss = this.race?.phase === 'racing' ? this.bossRace?.skin : undefined;
     this.updateBuffCoin(seconds, playerBefore, bossBefore, false, firstBossWon || racingBoss === 'boss-rustlab');
     this.updateBuffCoin(seconds, playerBefore, bossBefore, true, secondBossWon || racingBoss === 'boss-5');
-    this.updateBuffCoin(seconds, playerBefore, undefined, 'shot', this.destructionMission !== null
-      || playerProgress.ownedCars[SHOT_COIN_UNLOCK_CAR] !== undefined || racingBoss === SHOT_COIN_UNLOCK_CAR);
+    const fireAvailable = this.hasManualFire;
+    if (!fireAvailable) this.manualCharges = this.manualShotsPending = 0;
+    this.updateBuffCoin(seconds, playerBefore, undefined, 'shot', fireAvailable);
     if (this.destructionMission) {
       this.destructionMission.remainingSeconds -= seconds;
       if (this.destructionMission.destroyed >= this.destructionMission.target) this.finishDestruction(true);
@@ -1272,10 +1274,10 @@ export class OpenWorldScene extends Phaser.Scene {
       const hit = !areCarsSeparated(start, playerBefore, 0)
         || sweepContact(start, { ...start, x: shot.x }, playerBefore, player);
       if (hit && !this.player.isEngineBroken) {
-        this.player.applyCollisionDamage(BOSS_SHOT_HIT.damage);
-        this.player.slowFromSideContact(this.player.currentSpeed * BOSS_SHOT_HIT.speedLossRatio);
+        this.player.applyCollisionDamage(BOSS_FIRE.damage);
+        this.player.slowFromSideContact(this.player.currentSpeed * SHOT_HIT.speedLossRatio);
         this.startCollisionShake(this.player.body, {
-          seconds: BOSS_SHOT_HIT.seconds, amplitude: BOSS_SHOT_HIT.amplitude * BOSS_FIRE.shakeRatio,
+          seconds: SHOT_HIT.seconds, amplitude: SHOT_HIT.amplitude * BOSS_FIRE.shakeRatio,
         });
       }
       if (!hit && shot.x >= this.cameras.main.scrollX) continue;
@@ -1294,18 +1296,10 @@ export class OpenWorldScene extends Phaser.Scene {
 
   private updateShots(seconds: number, cars: { car: TrafficCar; body: Phaser.GameObjects.Image; state: TrafficPlayerState }[]): void {
     if (seconds <= 0) return;
-    if (this.player.isEngineBroken) this.manualShotsPending = this.shotsLeft = 0;
+    if (this.player.isEngineBroken) this.manualShotsPending = 0;
     if (this.manualShotsPending && !this.laneChange.isActive) {
       this.emitShot();
       this.manualShotsPending--;
-    }
-    if (this.shotsLeft && !this.laneChange.isActive) {
-      this.shotDelay -= seconds;
-      if (this.shotDelay <= 0) {
-        this.emitShot();
-        this.shotsLeft--;
-        this.shotDelay = this.shotsLeft ? SHOT.interval : 0;
-      }
     }
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const shot = this.shots[i];
@@ -1332,9 +1326,9 @@ export class OpenWorldScene extends Phaser.Scene {
       } else {
         if (first && this.bossRace && this.race?.opponent === first) {
           if (this.race.phase === 'racing') {
-            first.slowFromSideContact(first.state.speedX / OPEN_WORLD_MOVEMENT_SCALE * BOSS_SHOT_HIT.speedLossRatio);
-            this.startCollisionShake(first.body, BOSS_SHOT_HIT);
-            this.race.damageOpponent(BOSS_SHOT_HIT.damage);
+            first.slowFromSideContact(first.state.speedX / OPEN_WORLD_MOVEMENT_SCALE * SHOT_HIT.speedLossRatio);
+            this.startCollisionShake(first.body, SHOT_HIT);
+            this.race.damageOpponent(SHOT.damage);
           }
         } else if (first && first !== this.bossApproach?.car) {
           if (this.destructionMission && first.isCivilian && !first.isStoppingAfterCrash) {
@@ -1377,7 +1371,7 @@ export class OpenWorldScene extends Phaser.Scene {
       if (playerTime !== null || bossTime !== null) {
         const bossFirst = bossBefore && bossTime !== null && (playerTime === null || bossTime < playerTime);
         if (repair === 'shot') {
-          this.shotsLeft += SHOT.count;
+          this.manualCharges = SHOT.capacity;
           coin.image.destroy();
         } else if (repair) {
           if (bossFirst && this.race) this.race.opponentHealth = Math.min(100, this.race.opponentHealth + REPAIR_BUFF.health);
@@ -1520,7 +1514,7 @@ export class OpenWorldScene extends Phaser.Scene {
     this.shotSpawnRemaining = SPEED_BUFF.firstSpawnSeconds * REPAIR_BUFF.intervalMultiplier;
     this.shots.forEach(shot => shot.destroy());
     this.shots = [];
-    this.manualShotsPending = this.shotsLeft = this.shotDelay = 0;
+    this.manualShotsPending = 0;
     this.repairCoin?.image.destroy();
     this.repairGlow?.destroy();
     this.repairGlow = undefined;
@@ -2890,17 +2884,15 @@ export class OpenWorldScene extends Phaser.Scene {
     }
     const showNitro = playerProgress.selectedCar === 'boss-5' && this.workshopDeparture === 'driving';
     const showFire = this.hasManualFire && this.workshopDeparture === 'driving';
-    this.speedBuffPanel?.setVisible(this.speedBuffRemaining > 0 || (!this.mobile && (showNitro || showFire)));
+    this.ammoPanel?.setVisible(showFire);
+    if (showFire) this.ammoText?.setText(`${this.manualCharges}/${SHOT.capacity}`);
+    this.speedBuffPanel?.setVisible(this.speedBuffRemaining > 0 || (!this.mobile && showNitro));
     if (this.speedBuffRemaining > 0) {
       this.speedBuffTitle?.setText(`БУСТ +${SPEED_BUFF.maxSpeedBonusKmh} км/ч`);
       this.speedBuffText?.setText(`${this.speedBuffRemaining.toFixed(1).replace('.', ',')} с`);
     } else if (showNitro) {
       this.speedBuffTitle?.setText('N — НИТРО');
       this.speedBuffText?.setText(`${this.nitroCharges} / ${BOSS_NITRO.charges}`);
-    }
-    if (showFire && this.speedBuffRemaining === 0) {
-      this.speedBuffTitle?.setText('B');
-      this.speedBuffText?.setText(`${this.manualCharges} / ${BOSS_FIRE.capacity}`);
     }
     const badgeShift = this.updateCoinWarnings();
     this.missionDistancePanel?.setPosition(GAME_VIEW_WIDTH - 100 - badgeShift,

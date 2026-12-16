@@ -98,20 +98,22 @@ export class MobileControls {
     if (screen !== 'none') element(screen).hidden = false;
   }
 
-  layout(driving: boolean, challenge: boolean, manual: boolean, slow: number, nitro: number, fire: number): void {
+  layout(driving: boolean, challenge: boolean, manual: boolean, slow: number, nitro: number, fire: number | null): void {
     hide(element('steering'), !driving);
     hide(element('pedals'), challenge);
     hide(element('gears'), !driving || !manual);
     hide(element('challenge'), !challenge);
     this.power(this.powers[0], slow, 'Время', 'с');
     this.power(this.powers[1], nitro, 'Нитро');
-    this.power(this.powers[2], fire, 'Огонь');
+    const fireButton = this.powers[2];
+    hide(fireButton, fire === null);
+    if (fireButton.disabled !== (fire === 0)) fireButton.disabled = fire === 0;
   }
 
   private power(button: HTMLButtonElement, count: number, label: string, unit = ''): void {
     hide(button, count <= 0);
     if (button.hidden) return;
-    const text = count === Infinity ? label : label + '\n' + Math.ceil(count) + unit;
+    const text = label + '\n' + Math.ceil(count) + unit;
     if (button.textContent !== text) button.textContent = text;
   }
 
