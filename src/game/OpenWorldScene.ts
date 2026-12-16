@@ -2,6 +2,7 @@ import type { MobileControls } from './MobileControls';
 import Phaser from 'phaser';
 import { PlayerCar } from './PlayerCar';
 import { Dashboard } from './Dashboard';
+import { MissionResult } from './MissionResult';
 import { HintCard } from './HintCard';
 import { Brakes } from './Brakes';
 import { TrafficCar, type TrafficPlayerState } from './TrafficCar';
@@ -149,8 +150,12 @@ export class OpenWorldScene extends Phaser.Scene {
   private timedMission: { finishX: number; elapsed: number } | null = null;
   private timeAttackIntro: { elapsed: number; baseZoom: number; kind: MissionKind } | null = null;
   private missionGoal?: Phaser.GameObjects.Text;
-  private missionResult?: HintCard;
-  private resultRemaining = 0;
+  private missionResult?: {
+    panel: MissionResult;
+    phase: 'slowing' | 'paused' | 'resuming';
+    progress: number;
+    pressed: boolean;
+  };
   private timedMissionPanel?: Phaser.GameObjects.Container;
   private healthBar?: Phaser.GameObjects.Graphics;
   private healthText?: Phaser.GameObjects.Text;
@@ -254,14 +259,14 @@ export class OpenWorldScene extends Phaser.Scene {
   private mobile?: MobileControls;
 
   private held(direction: 'up' | 'down' | 'left' | 'right'): boolean {
-    return this.cursors[direction].isDown || !!this.mobile?.held(direction);
+    return !this.missionResult && (this.cursors[direction].isDown || !!this.mobile?.held(direction));
   }
 
   private updateControls(): void {
     const controls = this.mobile;
     if (!controls) return;
-    controls.show(this.wagerOverlay ? 'none' : this.isPaused ? 'break' : 'drive');
-    if (this.wagerOverlay || this.isPaused) return;
+    controls.show(this.wagerOverlay || this.missionResult ? 'none' : this.isPaused ? 'break' : 'drive');
+    if (this.wagerOverlay || this.missionResult || this.isPaused) return;
     const driving = this.workshopDeparture === 'driving' && this.tripStartElapsed === null
       && !this.player.isEngineBroken && !this.isBossCinematicActive;
     const challenge = !!this.bossApproach && this.bossApproach.besideSeconds >= BOSS_APPROACH.previewSeconds;
@@ -519,7 +524,6 @@ export class OpenWorldScene extends Phaser.Scene {
           x >= 0 && x <= area.width && y >= 0 && y <= area.height,
       }).on('pointerdown', () => this.returnToGarage());
     this.raceMessage = new HintCard(this, width / 2, 146);
-    this.missionResult = new HintCard(this, width / 2, height / 2, '', 26);
     this.missionGoal = this.add.text(width / 2, height / 2 + 62, '', {
       resolution: GAME_RENDER_SCALE, fontFamily: 'system-ui, sans-serif', fontSize: '26px',
       color: '#ffffff', stroke: '#0f172a', strokeThickness: 5,
@@ -541,6 +545,13 @@ export class OpenWorldScene extends Phaser.Scene {
     this.hud = this.add.container(0, 0, this.children.list.slice(hudStart))
       .setScrollFactor(0).setDepth(HUD_DEPTH);
 
+    const confirmResult = () => {
+      if (this.missionResult?.phase === 'paused') this.missionResult.pressed = true;
+    };
+    this.input.on('pointerdown', confirmResult);
+    this.input.keyboard!.on('keydown', (event: KeyboardEvent) => {
+      if (!event.repeat) confirmResult();
+    });
     this.cursors = this.input.keyboard!.createCursorKeys();
     this.shiftUpKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.A);
     this.shiftDownKey = this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.Z);
@@ -587,6 +598,10 @@ export class OpenWorldScene extends Phaser.Scene {
     const garagePressed = Phaser.Input.Keyboard.JustDown(this.garageKey);
     const acceptBossPressed = Phaser.Input.Keyboard.JustDown(this.acceptBossKey) || this.mobile?.take('acceptBoss');
     const refuseBossPressed = Phaser.Input.Keyboard.JustDown(this.refuseBossKey) || this.mobile?.take('refuseBoss');
+    if (this.missionResult) {
+      this.updateMissionResult(delta / 1000);
+      return;
+    }
     // Забираем нажатия и в окне ставки, чтобы они не выполнились после закрытия.
     if (this.wagerOverlay) {
       if (menuPressed) {
@@ -666,13 +681,13 @@ export class OpenWorldScene extends Phaser.Scene {
       this.updateWorld(seconds, nextShiftUp, nextShiftDown);
       remaining -= seconds;
       nextShiftUp = nextShiftDown = false;
-    } while (remaining > 0 && !this.wagerOverlay && this.crushPauseSeconds === 0);
+    } while (remaining > 0 && !this.missionResult && !this.wagerOverlay && this.crushPauseSeconds === 0);
     this.updateView(delta / 1000);
     this.sendBrokenCarToGarage();
   }
 
   private updateWorld(seconds: number, shiftUp: boolean, shiftDown: boolean): void {
-    this.resultRemaining = Math.max(0, this.resultRemaining - seconds);
+    if (this.missionResult) return;
     if (this.timeAttackIntro) {
       this.updateTimeAttackIntro(seconds, shiftUp, shiftDown);
     } else if (this.bossVictoryRemaining !== null) {
@@ -854,7 +869,7 @@ export class OpenWorldScene extends Phaser.Scene {
     this.updateBossShots(seconds, trafficPlayer);
     const grounded = trafficBefore.filter(entry => !entry.car.airborne);
     for (const { car } of grounded) {
-      if (car.justLanded && !this.player.isEngineBroken && !areCarsSeparated(car.state, this.getPlayerTrafficState(), 0)) {
+      if (!this.missionResult && car.justLanded && !this.player.isEngineBroken && !areCarsSeparated(car.state, this.getPlayerTrafficState(), 0)) {
         car.secondsOnPlayer = 0;
         this.crushPauseSeconds = 0.1;
         this.cameras.main.shake(320, 0.012, true);
@@ -897,7 +912,7 @@ export class OpenWorldScene extends Phaser.Scene {
     }
     // Проверяем фактическое перекрытие после коррекции позиций у других машин.
     for (const { car } of grounded) {
-      if (car.secondsOnPlayer == null || car.justLanded || this.player.isEngineBroken) continue;
+      if (this.missionResult || car.secondsOnPlayer == null || car.justLanded || this.player.isEngineBroken) continue;
       if (areCarsSeparated(car.state, this.getPlayerTrafficState(), 0)) {
         car.secondsOnPlayer = null;
         continue;
@@ -984,7 +999,7 @@ export class OpenWorldScene extends Phaser.Scene {
     const bossBlocksSpawning = this.updateBossApproach(frameSeconds);
     if (allowSpawning && !bossBlocksSpawning) this.updateTrafficSpawning(seconds, startAnimationWasActive);
     if (!wasLaneTutorial && this.challengeTutorial) this.updateChallenge(seconds);
-    if (!startAnimationWasActive) {
+    if (!startAnimationWasActive && !this.missionResult) {
       this.updateCashCoins(seconds, trafficPlayer);
       this.updateMissionCoins(seconds, trafficPlayer, bossBefore);
     }
@@ -1011,7 +1026,7 @@ export class OpenWorldScene extends Phaser.Scene {
       || this.workshopDeparture !== 'driving' || this.tripStartElapsed !== null
       || this.bossExit || this.race || this.laneTutorial || this.challengeTutorial) return false;
     if (this.tripDistanceMeters < this.bossTargetMeters || this.timeAttackIntro
-      || this.timedMission || this.destructionMission || this.resultRemaining > 0) return false;
+      || this.timedMission || this.destructionMission || this.missionResult) return false;
     if (this.player.currentSpeed <= 0 || this.laneChange.isActive) return true;
 
     const player = this.getPlayerTrafficState();
@@ -1197,7 +1212,7 @@ export class OpenWorldScene extends Phaser.Scene {
   private updateTimeAttackIntro(seconds: number, shiftUp: boolean, shiftDown: boolean): void {
     const intro = this.timeAttackIntro;
     if (!intro) return;
-    const { durationSeconds, zoomIncrease, minimumTimeScale } = TIME_ATTACK_INTRO;
+    const { durationSeconds, minimumTimeScale } = TIME_ATTACK_INTRO;
     // Интеграл замедления даёт симуляции одинаковое время при любой частоте кадров.
     const worldTime = (elapsed: number): number => {
       const t = elapsed / durationSeconds;
@@ -1215,19 +1230,15 @@ export class OpenWorldScene extends Phaser.Scene {
 
     const finished = elapsed === durationSeconds;
     const intensity = finished ? 0 : Math.sin(Math.PI * elapsed / durationSeconds) ** 2;
-    const camera = this.cameras.main;
-    const screenX = (this.player.body.x - camera.scrollX) * intro.baseZoom;
-    const centerY = camera.scrollY + GAME_VIEW_HEIGHT / (2 * intro.baseZoom);
-    this.cameraZoom = intro.baseZoom * (1 + zoomIncrease * intensity);
-    camera.setZoom(GAME_RENDER_SCALE * this.cameraZoom);
-    camera.scrollX = this.player.body.x - screenX / this.cameraZoom;
-    camera.scrollY = centerY - GAME_VIEW_HEIGHT / (2 * this.cameraZoom);
-    this.hud?.setScale(1 / this.cameraZoom);
+    this.applyMissionZoom(intro.baseZoom, intensity);
     this.startText?.setAlpha(Math.min(1, intensity * 3)).setVisible(!finished);
     this.missionGoal?.setAlpha(Math.min(1, intensity * 3)).setVisible(!finished);
     if (finished) {
       this.timeAttackIntro = null;
-      if (this.player.isEngineBroken) return;
+      if (this.player.isEngineBroken) {
+        this.showMissionResult(intro.kind, 0, 0);
+        return;
+      }
       if (intro.kind !== 'sprint') {
         this.destructionMission = { kind: intro.kind, destroyed: 0, remainingSeconds: CHALLENGES.durationSeconds };
         if (intro.kind === 'ram') this.player.collectRepair(true);
@@ -1466,10 +1477,72 @@ export class OpenWorldScene extends Phaser.Scene {
     return { image, lane, diameter, type };
   }
 
-  private showMissionResult(kind: MissionKind, detail: string, reward: number): void {
+  private applyMissionZoom(baseZoom: number, intensity: number): void {
+    const camera = this.cameras.main;
+    const screenX = (this.player.body.x - camera.scrollX) * baseZoom;
+    const centerY = camera.scrollY + GAME_VIEW_HEIGHT / (2 * baseZoom);
+    this.cameraZoom = baseZoom * (1 + TIME_ATTACK_INTRO.zoomIncrease * intensity);
+    camera.setZoom(GAME_RENDER_SCALE * this.cameraZoom);
+    camera.scrollX = this.player.body.x - screenX / this.cameraZoom;
+    camera.scrollY = centerY - GAME_VIEW_HEIGHT / (2 * this.cameraZoom);
+    this.hud?.setScale(1 / this.cameraZoom);
+  }
+
+  private showMissionResult(kind: MissionKind, score: number, reward: number): void {
     playerProgress.money += reward;
-    this.resultRemaining = CHALLENGES.resultSeconds;
-    this.missionResult?.setText(`${MISSIONS[kind].title}\n${detail}\n+$${reward}`);
+    this.slowMotionActive = false;
+    this.crushPauseSeconds = 0;
+    const mission = MISSIONS[kind];
+    const panel = new MissionResult(this, kind, mission.title, mission.coin.texture,
+      score, reward, this.player.isEngineBroken, !!this.mobile);
+    panel.root.setDepth(PAUSE_OVERLAY_DEPTH).setAlpha(0);
+    this.missionResult = { panel, phase: 'slowing', progress: 0, pressed: false };
+    this.hud?.setVisible(false);
+    this.updateControls();
+  }
+
+  private updateMissionResult(seconds: number): void {
+    const result = this.missionResult!;
+    const { panel, phase, progress } = result;
+    if (phase === 'paused') {
+      if (result.pressed) {
+        result.pressed = false;
+        if (!panel.confirm()) return;
+        this.tweens.resumeAll();
+        if (this.player.isEngineBroken) {
+          this.scene.start('MenuScene', { tripStartMoney: this.tripStartMoney });
+          return;
+        }
+        result.phase = 'resuming';
+      } else panel.update(seconds);
+      return;
+    }
+
+    const duration = CHALLENGES.transitionSeconds;
+    const direction = phase === 'slowing' ? 1 : -1;
+    const next = progress + direction * seconds / duration;
+    const t = next < 1e-9 ? 0 : next > 1 - 1e-9 ? 1 : next;
+    result.progress = t;
+    // Интеграл скорости 1 - smoothstep(t) для движения при любом FPS.
+    const travel = (v: number) => v - v ** 3 + v ** 4 / 2;
+    const worldSeconds = duration * Math.abs(travel(t) - travel(progress));
+    if (worldSeconds > 0) this.stepWorld(worldSeconds, false, false);
+    const strength = t * t * (3 - 2 * t);
+    const baseZoom = this.cameraZoom;
+    this.applyMissionZoom(baseZoom, strength);
+    panel.root.setScale(1 / this.cameraZoom).setAlpha(strength);
+    this.cameraZoom = baseZoom;
+    if (t === 1 && direction === 1) {
+      result.phase = 'paused';
+      this.cameras.main.shakeEffect.reset();
+      this.tweens.pauseAll();
+    } else if (t === 0 && direction === -1) {
+      panel.root.destroy();
+      this.missionResult = undefined;
+      this.hud?.setVisible(true);
+      this.updateControls();
+    }
+    this.updateView(worldSeconds);
   }
 
   private finishDestruction(): void {
@@ -1480,7 +1553,7 @@ export class OpenWorldScene extends Phaser.Scene {
       for (const car of this.traffic) car.resetRamDamage();
     }
     const rate = mission.kind === 'ram' ? CHALLENGES.ramReward : CHALLENGES.shotReward;
-    this.showMissionResult(mission.kind, `Разбито машин: ${mission.destroyed}`, rate * mission.destroyed);
+    this.showMissionResult(mission.kind, mission.destroyed, rate * mission.destroyed);
   }
 
   private updateTimedMission(seconds: number, beforeFront: number, afterFront: number): void {
@@ -1489,7 +1562,7 @@ export class OpenWorldScene extends Phaser.Scene {
     if (this.player.isEngineBroken) {
       this.timedMission = null;
       this.clearMissionFinishLine();
-      this.showMissionResult('sprint', 'Машина сломана', 0);
+      this.showMissionResult('sprint', 0, 0);
       return;
     }
     if (afterFront < mission.finishX - 1e-6) {
@@ -1502,7 +1575,7 @@ export class OpenWorldScene extends Phaser.Scene {
     const elapsed = mission.elapsed + seconds * fraction;
     this.timedMission = null;
     const reward = elapsed > 0 ? Math.round(CHALLENGES.sprintRewardFactor / elapsed) : 0;
-    this.showMissionResult('sprint', `1 км · ${elapsed.toFixed(2).replace('.', ',')} с`, reward);
+    this.showMissionResult('sprint', elapsed, reward);
   }
 
   private createMissionFinishLine(x: number): void {
@@ -1536,7 +1609,8 @@ export class OpenWorldScene extends Phaser.Scene {
     this.clearBossShots();
     this.destructionMission = null;
     this.nextMission = 0;
-    this.resultRemaining = 0;
+    this.missionResult?.panel.root.destroy();
+    this.missionResult = undefined;
     this.cashCoins = [];
     this.cashCoinGraphics?.destroy();
     this.cashCoinGraphics = undefined;
@@ -2093,7 +2167,7 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private damageForSeverity(impact: 'light' | 'medium' | 'strong'): void {
-    this.player.applyCollisionDamage(this.impactHealthLoss(impact));
+    if (!this.missionResult) this.player.applyCollisionDamage(this.impactHealthLoss(impact));
   }
 
   private impactHealthLoss(impact: 'light' | 'medium' | 'strong'): number {
@@ -2507,13 +2581,13 @@ export class OpenWorldScene extends Phaser.Scene {
 
   private sendBrokenCarToGarage(): void {
     if (!this.crushPauseSeconds && !this.wagerOverlay && this.bossVictoryRemaining === null
-      && this.resultRemaining === 0 && this.player?.isEngineBroken && this.player.currentSpeed === 0) {
+      && !this.timeAttackIntro && !this.missionResult && this.player?.isEngineBroken && this.player.currentSpeed === 0) {
       this.scene.start('MenuScene', { tripStartMoney: this.tripStartMoney });
     }
   }
 
   private canOpenGarage(): boolean {
-    return !this.wagerOverlay && !this.isPaused && this.launchTutorial === 'done'
+    return !this.missionResult && !this.wagerOverlay && !this.isPaused && this.launchTutorial === 'done'
       && !this.laneTutorial && !this.challengeTutorial && !this.crashTutorial
       && (!this.race || this.race.phase === 'finished');
   }
@@ -2811,7 +2885,7 @@ export class OpenWorldScene extends Phaser.Scene {
 
   private updateRoadFocusDot(): void {
     if (this.roadFocusDot) {
-      this.roadFocusDot.hidden = this.isPaused || this.workshopDeparture !== 'driving'
+      this.roadFocusDot.hidden = !!this.missionResult || this.isPaused || this.workshopDeparture !== 'driving'
         || this.tripStartElapsed !== null || this.timeAttackIntro !== null;
     }
   }
@@ -2926,7 +3000,6 @@ export class OpenWorldScene extends Phaser.Scene {
     this.timedMissionPanel?.setVisible(time !== undefined);
     this.missionTitle?.setText(destruction ? `${MISSIONS[destruction.kind].title} · ${destruction.destroyed}` : 'СПРИНТ');
     if (time !== undefined) this.timedMissionText?.setText(`${time.toFixed(1).replace('.', ',')} с`);
-    this.missionResult?.setVisible(this.resultRemaining > 0).update(seconds);
     const showSlowMotion = !this.mobile && this.hasSlowMotion && this.workshopDeparture === 'driving';
     this.slowMotionText?.setVisible(showSlowMotion);
     if (showSlowMotion) {

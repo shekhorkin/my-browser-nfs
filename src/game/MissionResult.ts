@@ -1,0 +1,109 @@
+import Phaser from 'phaser';
+import { CHALLENGES, GAME_RENDER_SCALE, GAME_VIEW_HEIGHT, GAME_VIEW_WIDTH } from './balance/gameBalance';
+
+type Kind = keyof typeof CHALLENGES.stars;
+const REVEAL_SECONDS = 1.9;
+const ACCENT = { sprint: 0xffcb54, ram: 0x54dcff, shoot: 0xc98aff };
+const clamp = (n: number) => Math.max(0, Math.min(1, n));
+
+export function missionStars(kind: Kind, score: number): number {
+  if (score <= 0) return 0;
+  const { two, three } = CHALLENGES.stars[kind];
+  if (kind === 'sprint') {
+    // Сравниваем с тем же временем, которое видит игрок.
+    const seconds = Number(score.toFixed(2));
+    return seconds <= three ? 3 : seconds <= two ? 2 : 1;
+  }
+  return score >= three ? 3 : score >= two ? 2 : 1;
+}
+
+export class MissionResult {
+  readonly root: Phaser.GameObjects.Container;
+  private elapsed = 0;
+  private readonly draw: (time: number) => void;
+
+  constructor(scene: Phaser.Scene, kind: Kind, title: string, texture: string,
+    score: number, reward: number, broken: boolean, mobile: boolean) {
+    const stars = missionStars(kind, score);
+    const accent = stars ? ACCENT[kind] : 0xff6577;
+    const color = '#' + accent.toString(16).padStart(6, '0');
+    const x = GAME_VIEW_WIDTH / 2, y = GAME_VIEW_HEIGHT / 2;
+    const shade = scene.add.rectangle(x, y, x * 2, y * 2, 0x020714, 0.68);
+    const card = scene.add.container(x, y);
+    this.root = scene.add.container(0, 0, [shade, card]).setScrollFactor(0);
+    const frame = scene.add.graphics()
+      .lineStyle(14, accent, 0.06).strokeRoundedRect(-321, -255, 642, 510, 30)
+      .fillStyle(0x0b1426, 0.96).fillRoundedRect(-320, -254, 640, 508, 28)
+      .lineStyle(2, accent, 0.65).strokeRoundedRect(-320, -254, 640, 508, 28)
+      .lineStyle(1, accent, 0.3).lineBetween(-245, 116, 245, 116);
+    card.add([frame, scene.add.image(0, -248, texture).setDisplaySize(86, 86)]);
+    const label = (top: number, value: string, size: number, tint = '#ffffff') => {
+      const text = scene.add.text(0, top, value, {
+        resolution: GAME_RENDER_SCALE, fontFamily: 'system-ui, sans-serif',
+        fontSize: size + 'px', fontStyle: 'bold', color: tint,
+      }).setOrigin(0.5);
+      card.add(text);
+      return text;
+    };
+    const heading = label(-167, title, 46, color);
+    const sprint = kind === 'sprint';
+    const status = label(-120, stars ? 'ИСПЫТАНИЕ ЗАВЕРШЕНО'
+      : sprint ? 'ВЫ НЕ СПРАВИЛИСЬ' : 'ИСПЫТАНИЕ ПРОВАЛЕНО', 21);
+    const metric = label(-60, sprint ? (broken ? '—' : score.toFixed(2).replace('.', ',') + ' СЕК') : String(score), 54);
+    const detail = label(-12, sprint ? (broken ? 'Машина сломана' : 'Дистанция 1 км')
+      : kind === 'ram' ? 'Разбито автомобилей' : 'Уничтожено автомобилей', 22, '#b9cae2');
+    const points = Array.from({ length: 10 }, (_, i) => {
+      const angle = i * Math.PI / 5, radius = i % 2 ? 16 : 35;
+      return new Phaser.Math.Vector2(Math.sin(angle) * radius, -Math.cos(angle) * radius);
+    });
+    const medals = [-92, 0, 92].map((left, i) => {
+      const slot = scene.add.graphics().setPosition(left, 56);
+      slot.fillStyle(0x344258).fillPoints(points, true);
+      card.add(slot);
+      if (i >= stars) return;
+      const fill = scene.add.graphics().setPosition(left, 56);
+      if (stars === 3) fill.fillStyle(0xffc542, 0.1).fillCircle(0, 0, 42);
+      fill.fillStyle(0xffcf51).fillPoints(points, true);
+      const sparks = scene.add.graphics().setPosition(left, 56).fillStyle(0xffe89c);
+      for (const p of points) sparks.fillCircle(p.x * 1.4, p.y * 1.4, 2);
+      card.add([fill, sparks]);
+      return { fill, sparks };
+    });
+    const money = label(154, '', 36, '#82edb4');
+    if (broken && !sprint) label(193, 'Машина сломана', 19, '#ff8593');
+    const prompt = label(224, (mobile ? 'Коснитесь экрана' : 'Нажмите любую клавишу')
+      + (broken ? ', чтобы вернуться в гараж' : ', чтобы продолжить'), 20, '#d1def0');
+
+    // Анимация интерфейса идёт по реальному времени даже при остановленной симуляции.
+    this.draw = time => {
+      const entry = clamp(time / 0.3);
+      card.setAlpha(entry).setScale(1 - 0.08 * (1 - entry) ** 3);
+      heading.setAlpha(clamp((time - 0.3) / 0.2));
+      status.setAlpha(heading.alpha);
+      metric.setAlpha(clamp((time - 0.5) / 0.2));
+      detail.setAlpha(metric.alpha);
+      medals.forEach((medal, i) => {
+        if (!medal) return;
+        const t = clamp((time - 0.7 - i * 0.2) / 0.2);
+        medal.fill.setAlpha(t).setScale(1 + 0.35 * Math.sin(Math.PI * t));
+        medal.sparks.setScale(t).setAlpha(Math.sin(Math.PI * t));
+      });
+      const count = clamp((time - 1.3) / (REVEAL_SECONDS - 1.3));
+      money.setAlpha(clamp(count * 4)).setText('+$' + Math.round(reward * count));
+      prompt.setAlpha(time < REVEAL_SECONDS ? 0 : 0.8 + 0.2 * Math.cos((time - REVEAL_SECONDS) * 4));
+    };
+    this.draw(0);
+  }
+
+  update(seconds: number): void {
+    this.elapsed += seconds;
+    this.draw(this.elapsed);
+  }
+
+  confirm(): boolean {
+    if (this.elapsed >= REVEAL_SECONDS) return true;
+    this.elapsed = REVEAL_SECONDS;
+    this.draw(this.elapsed);
+    return false;
+  }
+}

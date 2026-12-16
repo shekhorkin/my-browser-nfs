@@ -132,7 +132,12 @@ export const CHALLENGES = {
   pickupRate: 6,
   shotReward: 10,
   ramReward: 15,
-  resultSeconds: 2.5,
+  transitionSeconds: 1,
+  stars: {
+    sprint: { two: 16, three: 12 },
+    ram: { two: 15, three: 25 },
+    shoot: { two: 12, three: 22 },
+  },
 } as const;
 export const TIME_ATTACK_INTRO = {
   durationSeconds: 2,
