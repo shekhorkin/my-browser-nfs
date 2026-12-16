@@ -830,14 +830,15 @@ export class OpenWorldScene extends Phaser.Scene {
     });
     this.updateShots(seconds, trafficBefore);
     this.updateBossShots(seconds, trafficPlayer);
-    for (const { car } of trafficBefore) {
+    const grounded = trafficBefore.filter(entry => !entry.car.airborne);
+    for (const { car } of grounded) {
       if (car.justLanded && !this.player.isEngineBroken && !areCarsSeparated(car.state, this.getPlayerTrafficState(), 0)) {
+        car.secondsOnPlayer = 0;
         this.crushPauseSeconds = 0.1;
         this.cameras.main.shake(320, 0.012, true);
-        this.player.breakEngine();
+        this.player.applyCollisionDamage(COLLISION_DAMAGE.landingLoss);
       }
     }
-    const grounded = trafficBefore.filter(entry => !entry.car.airborne);
     if (!racingBoss?.airborne && bossBefore && bossBefore.body === racingBoss?.body && this.race) {
       const race = this.race;
       const checkImpact = (body: Phaser.GameObjects.Image, before: TrafficPlayerState, now: TrafficPlayerState, trafficCar?: TrafficCar) => {
@@ -855,7 +856,9 @@ export class OpenWorldScene extends Phaser.Scene {
         race.opponentContacts.add(body);
         const relativeKmh = Math.abs(bossBefore.state.speedX - before.speedX)
           / OPEN_WORLD_MOVEMENT_SCALE / PIXELS_PER_METER * KMH_PER_MPS;
-        race.damageOpponent(this.impactHealthLoss(getRearEndImpact(relativeKmh, REAR_END_IMPACT)));
+        const impact = getRearEndImpact(relativeKmh, REAR_END_IMPACT);
+        race.damageOpponent(impact === 'light' ? 0 : impact === 'medium'
+          ? COLLISION_DAMAGE.bossMediumLoss : COLLISION_DAMAGE.bossStrongLoss);
       };
       checkImpact(this.player.body, trafficPlayer, this.getPlayerTrafficState());
       for (const other of grounded) {
@@ -869,6 +872,16 @@ export class OpenWorldScene extends Phaser.Scene {
     if (this.resolveRearEndContacts(trafficPlayer, grounded)) {
       if (this.bossApproach) this.endBossApproach(false);
       this.updateCamera(0);
+    }
+    // Проверяем фактическое перекрытие после коррекции позиций у других машин.
+    for (const { car } of grounded) {
+      if (car.secondsOnPlayer == null || car.justLanded || this.player.isEngineBroken) continue;
+      if (areCarsSeparated(car.state, this.getPlayerTrafficState(), 0)) {
+        car.secondsOnPlayer = null;
+        continue;
+      }
+      car.secondsOnPlayer += seconds;
+      if (car.secondsOnPlayer > COLLISION_DAMAGE.escapeSeconds + 1e-9) this.player.breakEngine();
     }
     if (buffWasActive && (!bossCinematicWasActive || this.player.isEngineBroken)) this.updateSpeedBuff(seconds);
     if (!bossCinematicWasActive) racingBoss?.advanceBossBuff(seconds);
@@ -1906,7 +1919,7 @@ export class OpenWorldScene extends Phaser.Scene {
     const playerAfter = this.getPlayerTrafficState();
     let first: { car: TrafficCar; contact: NonNullable<ReturnType<typeof getSideContact>> } | undefined;
     for (const { car, body, state } of trafficBefore) {
-      if (car.body !== body) continue;
+      if (car.body !== body || car.secondsOnPlayer != null) continue;
       const contact = getSideContact(playerBefore, playerAfter, state, car.state);
       if (contact && (!first || contact.time < first.contact.time)) first = { car, contact };
     }
@@ -1932,13 +1945,13 @@ export class OpenWorldScene extends Phaser.Scene {
     const regularDrive = !this.laneTutorial && !this.challengeTutorial && !this.isTutorialRace;
     const playerAfter = this.getPlayerTrafficState();
     const vehicles = [
-      { car: null, body: this.player.body, state: playerBefore, after: playerAfter },
+      { car: null, body: this.player.body, state: playerBefore, after: playerAfter, blocked: false },
       ...trafficBefore.filter(entry => entry.car.body === entry.body)
-        .map(entry => ({ ...entry, after: entry.car.state })),
+        .map(entry => ({ ...entry, after: entry.car.state, blocked: false })),
     ].sort((a, b) => b.state.x - a.state.x);
     if (regularDrive && playerAfter.y === playerBefore.y) {
       for (const entry of vehicles) {
-        if (!entry.car || entry.after.y === entry.state.y) continue;
+        if (!entry.car || entry.car.secondsOnPlayer != null || entry.after.y === entry.state.y) continue;
         const side = getSideContact(entry.state, entry.after, playerBefore, playerAfter);
         if (!side) continue;
         entry.car.returnFromSideImpact(entry.state, side.time, side.normalY);
@@ -1960,6 +1973,8 @@ export class OpenWorldScene extends Phaser.Scene {
       let obstacle: typeof follower | undefined;
       for (let j = i - 1; j >= 0; j--) {
         const leader = vehicles[j];
+        if ((!follower.car && leader.car?.secondsOnPlayer != null)
+          || (!leader.car && follower.car?.secondsOnPlayer != null)) continue;
         if (follower.car && !leader.car && !regularDrive) continue;
         if (follower.car && leader.car
           && ((!follower.car.isCivilian && follower.car !== opponent)
@@ -1983,15 +1998,18 @@ export class OpenWorldScene extends Phaser.Scene {
           this.rearEndContacts.add(obstacle.body);
         }
         let contactSpeed = leaderSpeed;
-        if (regularDrive && obstacle.car && !this.player.isEngineBroken) {
+        if (regularDrive && obstacle.car && !obstacle.blocked && !this.player.isEngineBroken) {
+          const pushing = obstacle.car !== opponent && this.held('up') && !this.held('down')
+            && !this.laneChange.isActive;
           contactSpeed = obstacle.car.pushFromBehind(follower.after.speedX, firstImpact,
-            this.held('up') && !this.held('down'));
+            pushing ? playerBefore.speedX : undefined);
           obstacle.after = obstacle.car.state;
         }
         this.player.limitForwardSpeed(contactSpeed / OPEN_WORLD_MOVEMENT_SCALE);
         touching = true;
       } else {
         const car = follower.car;
+        follower.blocked = true;
         if (!obstacle.car && !car.isStoppingAfterCrash && !this.hitsFromBehind.has(follower.body)) {
           this.hitsFromBehind.add(follower.body);
           this.applyImpactDamage(follower.state.speedX - playerBefore.speedX);

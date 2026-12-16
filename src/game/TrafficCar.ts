@@ -89,6 +89,7 @@ export class TrafficCar {
   private flightRemaining = 0;
   private groundShadow?: Phaser.GameObjects.Ellipse;
   justLanded = false;
+  secondsOnPlayer: number | null = null;
 
   get airborne(): boolean { return this.flightRemaining > 0; }
 
@@ -116,23 +117,28 @@ export class TrafficCar {
 
   private pushedByThrottle = false;
   private static readonly impactTransfer = 0.35;
-  private static readonly pushMaxKmh = 25;
+  private static readonly reboundFactor = 0.06;
+  private static readonly pushAccelerationFactor = 0.5;
 
-  pushFromBehind(followerSpeedX: number, firstImpact: boolean, gas: boolean): number {
+  pushFromBehind(followerSpeedX: number, firstImpact: boolean, pushStartSpeedX?: number): number {
     const speed = this.crashSpeed ?? this.tutorialSpeed ?? this.car.currentSpeed;
     const closing = Math.max(0, followerSpeedX / OPEN_WORLD_MOVEMENT_SCALE - speed);
     let next = speed + (firstImpact ? closing * TrafficCar.impactTransfer : 0);
-    if (gas && this.crashSpeed !== null && closing > 0) {
-      const pushLimit = TrafficCar.pushMaxKmh / KMH_PER_MPS * PIXELS_PER_METER;
-      next = Math.max(next, Math.min(pushLimit, speed + closing * 0.6));
-      this.pushedByThrottle = next <= pushLimit;
+    if (!firstImpact && pushStartSpeedX !== undefined && closing > 0) {
+      // Делим прирост скорости игрока за кадр, без учёта торможения бота.
+      const gain = Math.max(0, followerSpeedX - pushStartSpeedX);
+      const sharedSpeed = followerSpeedX - gain * (1 - TrafficCar.pushAccelerationFactor);
+      next = Math.max(speed, sharedSpeed / OPEN_WORLD_MOVEMENT_SCALE);
+      this.pushedByThrottle = this.crashSpeed !== null;
     }
     if (this.crashSpeed !== null) this.crashSpeed = next;
     else if (next > speed) {
       if (this.tutorialSpeed !== null) this.tutorialSpeed = next;
       this.car.addForwardImpulse(next - speed);
     }
-    return next * OPEN_WORLD_MOVEMENT_SCALE;
+    // После удара передняя машина ненадолго отрывается от бампера игрока.
+    const rebound = firstImpact && this.isCivilian ? closing * TrafficCar.reboundFactor : 0;
+    return (next - rebound) * OPEN_WORLD_MOVEMENT_SCALE;
   }
 
   private crashSpeed: number | null = null;

@@ -32,8 +32,12 @@ export const REAR_END_IMPACT = {
   shakeCycles: 3,
 } as const;
 export const COLLISION_DAMAGE = {
-  mediumLoss: 15,
-  strongLoss: 50,
+  mediumLoss: 5,
+  strongLoss: 15,
+  landingLoss: 20,
+  escapeSeconds: 1,
+  bossMediumLoss: 15,
+  bossStrongLoss: 50,
   smokeThreshold: 60,
   heavySmokeThreshold: 30,
   brokenDecelerationKmhPerSecond: 15,
