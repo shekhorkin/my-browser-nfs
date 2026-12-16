@@ -10,7 +10,7 @@ import { TRAFFIC_CAR_PROFILES, type CarPerformance } from './balance/trafficCarB
 import {
   GAME_VIEW_HEIGHT,
   ROAD_LANE_COUNT, CIVILIAN_TRAFFIC, CAR_EXHAUST,
-  PIXELS_PER_METER, KMH_PER_MPS, OPEN_WORLD_MOVEMENT_SCALE, SPEED_BUFF,
+  PIXELS_PER_METER, KMH_PER_MPS, SPEED_LIMIT_KMH, OPEN_WORLD_MOVEMENT_SCALE, SPEED_BUFF, SLIPSTREAM,
   TRAFFIC_MIN_KMH, TRAFFIC_MAX_KMH, TRAFFIC_CRUISE_MIN_SECONDS, TRAFFIC_CRUISE_MAX_SECONDS,
   TRAFFIC_SPEED_TOLERANCE_KMH,
   TRAFFIC_OFFSCREEN_SECONDS, TRAFFIC_INITIAL_SCREEN_RATIO, TRAFFIC_SPAWN_AHEAD_DISTANCE,
@@ -55,6 +55,11 @@ export interface TrafficSituation {
   needsGap?: boolean;
   blocked?: boolean;
 }
+
+const PURSUIT = {
+  checkInterval: 0.05, laneMarginRatio: 0.6, passLeadSeconds: 0.22,
+  nitroInterval: 4, nitroGapLengths: 2,
+} as const;
 
 export class TrafficCar {
   // Трафик и соперники в гонках используют общий расчёт движения, торможения и обгона.
@@ -133,15 +138,17 @@ export class TrafficCar {
 
   private pushedByThrottle = false;
   private static readonly impactTransfer = 0.35;
+  private static readonly bossImpactMultiplier = 1.5;
   private static readonly reboundFactor = 0.06;
   private static readonly pushAccelerationFactor = 0.5;
 
-  pushFromBehind(followerSpeedX: number, firstImpact: boolean, pushStartSpeedX?: number): number {
+  pushFromBehind(followerSpeedX: number, firstImpact: boolean, pushStartSpeedX?: number, byBoss = false): number {
     const speed = this.crashSpeed ?? this.tutorialSpeed ?? this.car.currentSpeed;
     const closing = Math.max(0, followerSpeedX / OPEN_WORLD_MOVEMENT_SCALE - speed);
-    let next = speed + (firstImpact ? closing * TrafficCar.impactTransfer : 0);
+    const transfer = TrafficCar.impactTransfer * (byBoss ? TrafficCar.bossImpactMultiplier : 1);
+    let next = speed + (firstImpact ? closing * transfer : 0);
     if (!firstImpact && pushStartSpeedX !== undefined && closing > 0) {
-      // Делим прирост скорости игрока за кадр, без учёта торможения бота.
+      // Делим прирост скорости толкающей машины за кадр, без учёта торможения бота.
       const gain = Math.max(0, followerSpeedX - pushStartSpeedX);
       const sharedSpeed = followerSpeedX - gain * (1 - TrafficCar.pushAccelerationFactor);
       next = Math.max(speed, sharedSpeed / OPEN_WORLD_MOVEMENT_SCALE);
@@ -152,7 +159,7 @@ export class TrafficCar {
       if (this.tutorialSpeed !== null) this.tutorialSpeed = next;
       this.car.addForwardImpulse(next - speed);
     }
-    // После удара передняя машина ненадолго отрывается от бампера игрока.
+    // После удара передняя машина ненадолго отрывается от бампера задней машины.
     const rebound = firstImpact && this.isCivilian ? closing * TrafficCar.reboundFactor : 0;
     return (next - rebound) * OPEN_WORLD_MOVEMENT_SCALE;
   }
@@ -164,6 +171,8 @@ export class TrafficCar {
   private preparation: { align: boolean } | null = null;
   private bossRaceMaximumKmh: number | null = null;
   private bossBuffSeconds = 0;
+  aggressiveBoss = false;
+  private chaseNitroTimer = 0;
   private nitroUses = 0;
   private nitroArmed = false;
   private passingBrakingPlayer = false;
@@ -207,7 +216,8 @@ export class TrafficCar {
 
   get maximumRaceKmh(): number {
     if (this.bossRaceMaximumKmh !== null) {
-      return this.bossRaceMaximumKmh + (this.bossBuffSeconds > 0 ? SPEED_BUFF.maxSpeedBonusKmh : 0);
+      return Math.min(SPEED_LIMIT_KMH, this.bossRaceMaximumKmh + this.slipstream * SLIPSTREAM.speedBonusKmh
+        + (this.bossBuffSeconds > 0 ? SPEED_BUFF.maxSpeedBonusKmh : 0));
     }
     return this.mode === 'race'
       ? this.tutorialRaceMaximumKmh ?? this.performance.maxKmh : this.performance.maxKmh;
@@ -217,15 +227,30 @@ export class TrafficCar {
     return this.bossBuffSeconds;
   }
 
+  get slipstream(): number { return this.car.slipstream; }
+
+  updateSlipstream(inWake: boolean, seconds: number): void {
+    const previous = this.slipstream;
+    this.car.updateSlipstream(inWake, seconds);
+    if (previous !== this.slipstream) this.setPreparationSpeed(this.maximumRaceKmh);
+  }
+
   updateNitro(player: TrafficPlayerState, seconds: number): void {
     this.car.updateExhaust(seconds, false);
     if (this.nitroUses >= BOSS_NITRO.charges) return;
     const boss = this.state;
     const gap = boss.x + boss.length / 2 - player.x - player.length / 2;
     if (gap >= boss.length * BOSS_NITRO.resetCarLengths) this.nitroArmed = true;
-    if (!this.nitroArmed || gap > boss.length * BOSS_NITRO.triggerCarLengths) return;
-    this.nitroArmed = false;
-    if (gap < 0 || player.speedX <= boss.speedX || this.bossBuffSeconds > 0 || Math.random() >= BOSS_NITRO.chance) return;
+    this.chaseNitroTimer = Math.max(0, this.chaseNitroTimer - seconds);
+    if (this.aggressiveBoss && gap < -boss.length * PURSUIT.nitroGapLengths) {
+      if (this.chaseNitroTimer > 0 || this.bossBuffSeconds > 0 || this.isBraking) return;
+      this.chaseNitroTimer = PURSUIT.nitroInterval;
+    } else {
+      if (!this.nitroArmed || gap > boss.length * BOSS_NITRO.triggerCarLengths) return;
+      this.nitroArmed = false;
+      if (gap < 0 || player.speedX <= boss.speedX || this.bossBuffSeconds > 0) return;
+    }
+    if (Math.random() >= BOSS_NITRO.chance) return;
     this.nitroUses++;
     this.collectBossBuff(BOSS_NITRO.seconds);
     this.car.flashNitroExhaust();
@@ -342,6 +367,7 @@ export class TrafficCar {
 
   setBossPerformance(maxKmh: number, accelerationMultiplier: number): void {
     const { transmission } = this.performance;
+    maxKmh = Math.min(maxKmh, SPEED_LIMIT_KMH);
     this.bossRaceMaximumKmh = maxKmh;
     this.car.setPerformance({
       ...this.performance,
@@ -383,6 +409,9 @@ export class TrafficCar {
     this.preparation = null;
     this.tutorialRaceMaximumKmh = null;
     this.bossRaceMaximumKmh = null;
+    this.aggressiveBoss = false;
+    this.chaseNitroTimer = 0;
+    this.car.resetSlipstream();
     this.bossBuffSeconds = 0;
     this.car.setSpeedBuff(false);
     this.passingBrakingPlayer = false;
@@ -520,6 +549,8 @@ export class TrafficCar {
       const bossRear = this.body.x - this.halfSize(this.body.displayWidth, this.body.displayHeight, this.body.angle).x;
       this.passingBrakingPlayer = bossRear < playerFront && (player.braking || this.passingBrakingPlayer);
     }
+    // Нулевой слот занимает игрок. Толкать можно только попутный трафик.
+    const behindTraffic = this.bossRaceMaximumKmh !== null && leaderIndex > 0 && !this.laneChange.isActive;
     const attack = this.passingBrakingPlayer && leaderIndex === 0;
     const reactionPending = this.cutIn?.reactionPending ?? false;
     const situation = this.assessTraffic(seconds, leader, slowdownExpired || reactionPending, attack);
@@ -541,6 +572,8 @@ export class TrafficCar {
     } else if (situation.pass) {
       // Пока реакция отложена, сохраняем безопасную дистанцию до машины впереди.
       speedLimit = this.followingSpeed(leader);
+    } else if (this.aggressiveBoss && leaderIndex < 0 && !this.laneChange.isActive) {
+      this.seekSlipstream(player);
     } else if (this.preparation?.align && !this.laneChange.isActive) {
       this.alignBeside(player);
     } else if (leaderIndex < 0 && this.cutInPhase === null && !this.preparation) {
@@ -558,6 +591,7 @@ export class TrafficCar {
         || this.followingSpeed(vehicle) >= this.targetSpeed * this.desiredSpeedMultiplier));
     const creatingGap = response?.creatingGap ?? false;
     if (response) speedLimit = response.speedLimit;
+    if (behindTraffic && (situation.blocked || situation.needsGap)) speedLimit = undefined;
     const needsBrake = speedLimit !== undefined && this.car.currentSpeed > speedLimit;
     const ready = this.updateReaction(seconds, needsBrake, speedLimit === undefined);
     const drivingLimit = ready || creatingGap ? speedLimit : undefined;
@@ -589,6 +623,22 @@ export class TrafficCar {
         break;
       }
     }
+  }
+
+  private seekSlipstream(player: TrafficPlayerState): void {
+    if (player.braking || player.speedX <= 0 || player.occupiedLanes.length !== 1 || this.slipstream > 0) return;
+    const lane = player.occupiedLanes[0];
+    const direction = lane - this.laneChange.lane;
+    if (Math.abs(direction) !== 1) return;
+    const gap = player.x - this.body.x - (player.length + this.body.displayWidth) / 2;
+    const closing = this.car.currentSpeed * OPEN_WORLD_MOVEMENT_SCALE - player.speedX;
+    const duration = this.laneChange.durationForSpeed(this.car.currentSpeed);
+    // Не ныряем за игрока, если уже успеваем обогнать его до получения бонуса.
+    const projected = gap - closing * duration;
+    if (gap <= 0 || projected > SLIPSTREAM.rangeMeters * PIXELS_PER_METER * OPEN_WORLD_MOVEMENT_SCALE
+      || projected < TRAFFIC_OVERTAKE_GAP + Math.max(0, closing) * (SLIPSTREAM.activationSeconds + duration)) return;
+    if (this.vehicles.every((vehicle, i) => i === this.selfIndex || this.isLaneSafe(lane, vehicle))
+      && this.laneChange.tryStart(direction < 0 ? -1 : 1)) this.resetPassPlanning();
   }
 
   private updateDriving(seconds: number, speedLimit?: number): void {
@@ -678,14 +728,14 @@ export class TrafficCar {
       } else {
         const first = this.chooseLaneDirection();
         const directions: (-1 | 1)[] = [first, first === -1 ? 1 : -1];
-        const laneCounts: (1 | 2)[] = this.cutInPhase !== null ? [1, 2] : [1];
+        const laneCounts: (1 | 2)[] = this.aggressiveBoss || this.cutInPhase !== null ? [1, 2] : [1];
         for (const direction of directions) for (const count of laneCounts) {
           const lane = this.laneChange.lane + direction * count;
           if (lane < 0 || lane >= ROAD_LANE_COUNT) continue;
           this.passPlans.push(this.predictPass(player, direction, seconds, this.car.currentSpeed, count));
         }
       }
-      this.passCheckRemaining = TRAFFIC_OVERTAKE_CHECK_INTERVAL_SECONDS;
+      this.passCheckRemaining = this.aggressiveBoss ? PURSUIT.checkInterval : TRAFFIC_OVERTAKE_CHECK_INTERVAL_SECONDS;
       this.passGapAtCheck = gap;
       this.lastPlayerBraking = player.braking;
       this.lastPlayerLanes = lanes;
@@ -705,8 +755,12 @@ export class TrafficCar {
     // Двойной маршрут полезен, если одинарный выводит за следующую медленную машину.
     available.sort((a, b) => Number(this.laneObstructedAfterPass(a)) - Number(this.laneObstructedAfterPass(b))
       || a.lanes - b.lanes);
+    // Вплотную к бамперу уже нет запаса на поворот. Свободный маршрут
+    // проверен выше, а продольное движение ограничит контакт кузовов.
+    if (this.bossRaceMaximumKmh !== null && this.leaderIndex > 0 && gap <= TRAFFIC_FOLLOW_MIN_GAP
+      && !this.laneChange.isActive && this.car.currentSpeed >= laneSpeed) return { pass: available[0] };
     const eligible = available.filter(plan => attack || passNow || this.cutInPhase === 'observing'
-      || this.cutInPhase === 'waiting' || gap <= plan.startGap);
+      || this.cutInPhase === 'waiting' || gap <= plan.startGap + (this.aggressiveBoss ? closingSpeed * PURSUIT.passLeadSeconds : 0));
     if (eligible.length === 0) return {};
     for (const plan of eligible) {
       if (gap < plan.minimumGap) continue;
@@ -911,7 +965,7 @@ export class TrafficCar {
     const ownHalfLength = lanes === 2 ? Math.hypot(this.body.displayWidth, this.body.displayHeight) / 2
       : this.body.displayWidth / 2;
     const otherHalfLength = lanes === 2 ? Math.hypot(player.length, player.width) / 2 : player.length / 2;
-    const safeGap = ownHalfLength + otherHalfLength + margin;
+    const safeGap = ownHalfLength + otherHalfLength + margin * (this.aggressiveBoss ? PURSUIT.laneMarginRatio : 1);
     return closestGap > safeGap;
   }
 

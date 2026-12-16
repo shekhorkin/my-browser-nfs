@@ -67,7 +67,7 @@ export const PLAYER_CARS = {
       { xRatio: 0.31, yRatio: -0.34 },
       { xRatio: 0.31, yRatio: 0.34 },
     ],
-    maxKmh: 200,
+    maxKmh: 190,
     accelerationMultiplier: 2,
     shiftSeconds: 0.3,
     engine: {
@@ -83,7 +83,6 @@ export const PLAYER_CARS = {
       ],
     },
     transmission: {
-      // Разгон при старте с 4000 об/мин и переключениях около 6500: 0–100 ≈ 9 с, 0–200 ≈ 23 с.
       finalDrive: 4.083,
       wheelDiameterMeters: 0.615,
       gears: [
@@ -172,24 +171,24 @@ export const PLAYER_CARS = {
     accelerationMultiplier: 2.3,
     shiftSeconds: 0.3,
   },
-  'shop-boss9': shopCar('Veyru Noct 09', boss9Url, 300, 210, 2.3),
-  'shop-sonic': shopCar('Veyru Pulse 666', sonicUrl, 500, 220, 2.5),
-  'shop-rustlab': shopCar('Rovek Rivet RS', rustlabBossUrl, 750, 230, 2.7),
-  'shop-rustlab2': shopCar('Rovek Rivet RZ', rust2Url, 1000, 240, 2.9),
+  'shop-boss9': shopCar('Veyru Noct 09', boss9Url, 1000, 210, 2.3),
+  'shop-sonic': shopCar('Veyru Pulse 666', sonicUrl, 2000, 220, 2.5),
+  'shop-rustlab': shopCar('Rovek Rivet RS', rustlabBossUrl, 3500, 235, 2.7),
+  'shop-rustlab2': shopCar('Rovek Rivet RZ', rust2Url, 5000, 250, 2.9),
   'boss-7': {
-    ...BUDGET_DRIVETRAIN, name: 'Veyru Recoil', image: boss7Url, maxKmh: 270,
+    ...BUDGET_DRIVETRAIN, name: 'Veyru Recoil', image: boss7Url, maxKmh: 260,
     accelerationMultiplier: 3.4, shiftSeconds: 0.3,
     hoodSmokeOutlets: [{ xRatio: 0.42, yRatio: 0 }],
     transmission: { ...BUDGET_DRIVETRAIN.transmission, finalDrive: 3.2 },
   },
   'boss-6': {
-    ...BUDGET_DRIVETRAIN, name: 'Veyru Splitter 96', image: boss6Url, maxKmh: 250,
+    ...BUDGET_DRIVETRAIN, name: 'Veyru Splitter 96', image: boss6Url, maxKmh: 240,
     accelerationMultiplier: 3.2, shiftSeconds: 0.3,
     transmission: { ...BUDGET_DRIVETRAIN.transmission, finalDrive: 3.2 },
     hoodSmokeOutlets: [{ xRatio: 0.42, yRatio: 0 }],
   },
   'boss-5': {
-    ...BUDGET_DRIVETRAIN, name: 'Veyru Jetline 37', image: boss5Url, maxKmh: 230,
+    ...BUDGET_DRIVETRAIN, name: 'Veyru Jetline 37', image: boss5Url, maxKmh: 225,
     accelerationMultiplier: 3, shiftSeconds: 0.3,
     transmission: { ...BUDGET_DRIVETRAIN.transmission, finalDrive: 3.2 },
     hoodSmokeOutlets: [{ xRatio: 0.42, yRatio: 0 }],
@@ -203,7 +202,7 @@ export const PLAYER_CARS = {
       { xRatio: 0.31, yRatio: -0.34 },
       { xRatio: 0.31, yRatio: 0.34 },
     ],
-    maxKmh: 205,
+    maxKmh: 200,
     accelerationMultiplier: 2,
     shiftSeconds: 0.4,
   },

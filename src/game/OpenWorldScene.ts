@@ -9,7 +9,7 @@ import { TrafficCar, type TrafficPlayerState } from './TrafficCar';
 import { LaneChange } from './LaneChange';
 import { BOSS_NITRO, BOSS_APPROACH, BOSS_ENCOUNTERS, BOSS_RACE, type BossEncounter } from './balance/bossEncounters';
 import { getMissionCoinPickupTime } from './missionCoinPickup';
-import { playerProgress } from './playerProgress';
+import { claimFireHint, playerProgress } from './playerProgress';
 import { PLAYER_CARS } from './balance/playerCarBalance';
 import { OpenWorldRace, getCarFrontX, isRaceAlignmentReady } from './OpenWorldRace';
 import { getRearEndPositionLimit, getRearEndImpact, getRearEndCorners, getSideContact,
@@ -19,7 +19,7 @@ import {
   GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE,
   LANE_SPACING, ROAD_ASPHALT_TOP, ROAD_ASPHALT_BOTTOM, REAR_END_IMPACT, SIDE_IMPACT, COLLISION_DAMAGE,
   ROAD_LANE_COUNT, OPEN_WORLD_MOVEMENT_SCALE, WORKSHOP_MOVEMENT_SCALE, OPEN_WORLD_ROAD_BUFFER_TILES, WORKSHOP_DEPARTURE, WORKSHOP_CAMERA,
-  MISSION_COINS, CHALLENGES, TIME_ATTACK_INTRO, MISSION_FINISH_LINE, SPEED_BUFF, REPAIR_BUFF, SLOW_MOTION, CASH_COINS,
+  MISSION_COINS, SLIPSTREAM, CHALLENGES, TIME_ATTACK_INTRO, MISSION_FINISH_LINE, SPEED_BUFF, REPAIR_BUFF, SLOW_MOTION, CASH_COINS,
   OPEN_WORLD_DOUBLE_LANE_CHANGE_HOLD_SECONDS,
   OPEN_WORLD_LAUNCH_TUTORIAL, OPEN_WORLD_LANE_TUTORIAL, OPEN_WORLD_CHALLENGE_TUTORIAL,
   OPEN_WORLD_RACE_CHALLENGE_DISTANCE, OPEN_WORLD_RACE_CHALLENGE_SECONDS, OPEN_WORLD_RACE_REWARD_DOLLARS,
@@ -59,6 +59,16 @@ const MISSIONS = {
   shoot: { coin: DESTRUCTION_COIN, title: 'ОТСТРЕЛ', goal: 'Уничтожь как можно больше машин выстрелами' },
 } as const;
 type MissionKind = keyof typeof MISSIONS;
+const WAKE_DUST = { count: 30, length: 150, fadeIn: 0.5, fadeOut: 0.7, color: 0xc4ecff } as const;
+// Разброс задаём один раз, не затрагивая генератор случайных событий игры.
+const wakeDots = Array.from({ length: WAKE_DUST.count }, (_, i) => ({
+  offset: i / WAKE_DUST.count,
+  cycles: 1.5 + (i * 0.37) % 1,
+  spread: Math.sin(i * 2.4),
+  size: 1 + i % 3,
+}));
+
+const FIRE_HINT_TRANSITION_SECONDS = 0.5;
 const SHOT_COIN_UNLOCK_CAR = 'boss-6';
 const BOSS_FIRE = { car: 'boss-7', damage: 30, interval: 6, chance: 0.5, warning: 1, shakeRatio: 0.5 } as const;
 const SHOT_HIT = { speedLossRatio: 0.1, seconds: 0.18, amplitude: 1 };
@@ -112,7 +122,6 @@ export class OpenWorldScene extends Phaser.Scene {
   private bossApproach: { boss: BossEncounter; car: TrafficCar; besideSeconds: number } | null = null;
   private bossExit: { remaining: number; startZoom: number; slowdown: number } | null = null;
   private bossRace: BossEncounter | null = null;
-  private bossVictoryRemaining: number | null = null;
   private tripStartMoney = 0;
   private missionCoin: RoadCoin | null = null;
   private cashCoins: { x: number; y: number }[] = [];
@@ -160,6 +169,9 @@ export class OpenWorldScene extends Phaser.Scene {
   private healthBar?: Phaser.GameObjects.Graphics;
   private healthText?: Phaser.GameObjects.Text;
   private displayedHealth = -1;
+  private airflow?: Phaser.GameObjects.Graphics;
+  private wakeSource?: Phaser.GameObjects.Image;
+  private wakeOpacity = 0;
   private bossGapText?: Phaser.GameObjects.Text;
   private opponentHealthBar?: Phaser.GameObjects.Graphics;
   private bossTimerPanel?: Phaser.GameObjects.Container;
@@ -288,12 +300,11 @@ export class OpenWorldScene extends Phaser.Scene {
     this.tripSeconds = 0;
     this.tripDistanceMeters = 0;
     this.nextBossIndex = 0;
-    this.bossTargetMeters = playerProgress.hasStartedTrip ? BOSS_RACE.garageDriveMeters : BOSS_RACE.firstDriveMeters;
-    playerProgress.hasStartedTrip = true;
+    this.bossTargetMeters = playerProgress.bossMetersLeft
+      ?? (playerProgress.ownedCars[BOSS_ENCOUNTERS[0].skin] ? BOSS_RACE.nextDriveMeters : BOSS_RACE.firstDriveMeters);
     this.bossApproach = null;
     this.bossExit = null;
     this.bossRace = null;
-    this.bossVictoryRemaining = null;
     this.slowMotionActive = false;
     this.slowMotionRemaining = SLOW_MOTION.capacitySeconds;
     this.manualCharges = playerProgress.selectedCar === BOSS_FIRE.car ? SHOT.capacity : 0;
@@ -407,14 +418,15 @@ export class OpenWorldScene extends Phaser.Scene {
     this.timedMissionPanel = this.add.container(width / 2 - 90, 20,
       [missionBackground, this.missionTitle, this.timedMissionText])
       .setScrollFactor(0).setDepth(HUD_DEPTH).setVisible(false);
+    const ammoWidth = this.mobile ? 116 : 144;
     const ammoBackground = this.add.graphics()
-      .fillStyle(0x08121c, 0.9).fillRoundedRect(0, 0, 108, 72, 12)
-      .lineStyle(1, SHOT.color, 0.85).strokeRoundedRect(0, 0, 108, 72, 12);
-    const ammoIcon = this.add.image(23, 36, SHOT_COIN.texture).setDisplaySize(32, 32);
-    this.ammoText = this.add.text(72, 36, '', {
-      resolution: GAME_RENDER_SCALE, fontFamily: 'system-ui, sans-serif', fontSize: '26px', color: '#eef4fb',
+      .fillStyle(0x08121c, 0.9).fillRoundedRect(0, 0, ammoWidth, 72, 12)
+      .lineStyle(1, SHOT.color, 0.85).strokeRoundedRect(0, 0, ammoWidth, 72, 12);
+    const ammoIcon = this.add.image(this.mobile ? ammoWidth / 2 : 23, this.mobile ? 21 : 36, SHOT_COIN.texture).setDisplaySize(32, 32);
+    this.ammoText = this.add.text(this.mobile ? ammoWidth / 2 : 89, this.mobile ? 52 : 36, '', {
+      resolution: GAME_RENDER_SCALE, fontFamily: 'system-ui, sans-serif', fontSize: this.mobile ? '18px' : '24px', color: '#eef4fb',
     }).setOrigin(0.5);
-    this.ammoPanel = this.add.container(width / 2 - 90 - 16 - 108, 20, [ammoBackground, ammoIcon, this.ammoText])
+    this.ammoPanel = this.add.container(width / 2 - 90 - 16 - ammoWidth, 20, [ammoBackground, ammoIcon, this.ammoText])
       .setScrollFactor(0).setDepth(HUD_DEPTH).setVisible(false);
     const speedBackground = this.add.graphics()
       .fillStyle(0x08121c, 0.9).fillRoundedRect(0, 0, 180, 72, 12)
@@ -673,7 +685,6 @@ export class OpenWorldScene extends Phaser.Scene {
         this.destructionMission?.remainingSeconds ?? remaining,
         this.isSlowingTime ? this.slowMotionRemaining : remaining,
         this.bossExit?.remaining ?? remaining,
-        this.bossVictoryRemaining ?? remaining,
         this.timeAttackIntro ? TIME_ATTACK_INTRO.durationSeconds - this.timeAttackIntro.elapsed : remaining,
         !this.isBossCinematicActive && bossBuff > 0 ? bossBuff : remaining,
         !this.timeAttackIntro && !this.isBossCinematicActive && this.speedBuffRemaining > 0
@@ -690,10 +701,6 @@ export class OpenWorldScene extends Phaser.Scene {
     if (this.missionResult) return;
     if (this.timeAttackIntro) {
       this.updateTimeAttackIntro(seconds, shiftUp, shiftDown);
-    } else if (this.bossVictoryRemaining !== null) {
-      this.stepWorld(seconds * BOSS_APPROACH.timeScale, shiftUp, shiftDown, seconds);
-      this.bossVictoryRemaining = Math.max(0, this.bossVictoryRemaining - seconds);
-      if (this.bossVictoryRemaining === 0) this.openBossVictoryDialog();
     } else if (this.bossExit) {
       const exit = this.bossExit;
       const before = exit.remaining / BOSS_APPROACH.exitSeconds;
@@ -738,7 +745,7 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private get isBossCinematicActive(): boolean {
-    return this.bossApproach !== null || this.bossExit !== null || this.bossVictoryRemaining !== null;
+    return this.bossApproach !== null || this.bossExit !== null;
   }
 
   private stepWorld(seconds: number, shiftUp: boolean, shiftDown: boolean, frameSeconds = seconds): void {
@@ -804,6 +811,8 @@ export class OpenWorldScene extends Phaser.Scene {
     }
     // Состояние в начале кадра: трафик начинает свой расчёт с того же момента времени.
     const trafficPlayer = this.getPlayerTrafficState();
+    const racingBoss = this.bossRace && this.race?.phase === 'racing' ? this.race.opponent : null;
+    if (racingBoss?.aggressiveBoss) this.updateSlipstream(trafficPlayer, racingBoss, seconds);
     const collisionReturnLane = this.laneChange.collisionReturnLane;
     if (this.bossApproach) {
       this.player.body.x += trafficPlayer.speedX * seconds;
@@ -824,7 +833,6 @@ export class OpenWorldScene extends Phaser.Scene {
     // Переносим до снимка позиций, чтобы телепорт не считался проездом сквозь игрока.
     this.updateOpponentReturn(seconds);
     const trafficBefore = this.traffic.map(car => ({ car, body: car.body, state: car.state }));
-    const racingBoss = this.bossRace && this.race?.phase === 'racing' ? this.race.opponent : null;
     if (racingBoss && this.bossRace?.hasNitro && !bossCinematicWasActive && seconds > 0) {
       racingBoss.updateNitro(trafficPlayer, seconds);
     }
@@ -876,6 +884,7 @@ export class OpenWorldScene extends Phaser.Scene {
         this.player.applyCollisionDamage(COLLISION_DAMAGE.landingLoss);
       }
     }
+    let bossRearImpact: TrafficCar | undefined;
     if (!racingBoss?.airborne && bossBefore && bossBefore.body === racingBoss?.body && this.race) {
       const race = this.race;
       const checkImpact = (body: Phaser.GameObjects.Image, before: TrafficPlayerState, now: TrafficPlayerState, trafficCar?: TrafficCar) => {
@@ -891,22 +900,23 @@ export class OpenWorldScene extends Phaser.Scene {
         }
         if (race.opponentContacts.has(body)) return;
         race.opponentContacts.add(body);
+        if (trafficCar && contact.normal.x >= Math.abs(contact.normal.y)) bossRearImpact = trafficCar;
         const relativeKmh = Math.abs(bossBefore.state.speedX - before.speedX)
           / OPEN_WORLD_MOVEMENT_SCALE / PIXELS_PER_METER * KMH_PER_MPS;
         const impact = getRearEndImpact(relativeKmh, REAR_END_IMPACT);
-        race.damageOpponent(impact === 'light' ? 0 : impact === 'medium'
+        if (!this.missionResult) race.damageOpponent(impact === 'light' ? 0 : impact === 'medium'
           ? COLLISION_DAMAGE.bossMediumLoss : COLLISION_DAMAGE.bossStrongLoss);
       };
       checkImpact(this.player.body, trafficPlayer, this.getPlayerTrafficState());
       for (const other of grounded) {
         if (other.car !== racingBoss && other.car.body === other.body) checkImpact(other.body, other.state, other.car.state, other.car);
       }
-      race.updateOffscreenRisk(this.bossScreenSide(racingBoss.state) === 1, seconds);
+      if (!this.missionResult) race.updateOffscreenRisk(this.bossScreenSide(racingBoss.state) === 1, seconds);
     }
     if (collisionReturnLane !== null && !this.laneTutorial && !this.challengeTutorial && !this.isTutorialRace) {
       this.resolveSideContact(trafficPlayer, grounded, collisionReturnLane);
     }
-    if (this.resolveRearEndContacts(trafficPlayer, grounded)) {
+    if (this.resolveRearEndContacts(trafficPlayer, grounded, bossRearImpact)) {
       if (this.bossApproach) this.endBossApproach(false);
       this.updateCamera(0);
     }
@@ -925,8 +935,14 @@ export class OpenWorldScene extends Phaser.Scene {
     this.tripSeconds += seconds;
     // Учитываем продвижение после ограничения столкновением; масштаб движения не ускоряет одометр.
     const previousKilometer = Math.floor(this.tripDistanceMeters / SLOW_MOTION.refillMeters);
-    this.tripDistanceMeters += Math.max(0, this.player.body.x - trafficPlayer.x)
+    const traveled = Math.max(0, this.player.body.x - trafficPlayer.x)
       / (PIXELS_PER_METER * OPEN_WORLD_MOVEMENT_SCALE);
+    this.tripDistanceMeters += traveled;
+    if (this.bossRace || this.bossApproach || this.missionResult) {
+      this.bossTargetMeters += traveled;
+    } else {
+      playerProgress.bossMetersLeft = Math.max(0, this.bossTargetMeters - this.tripDistanceMeters);
+    }
     const kilometers = Math.floor(this.tripDistanceMeters / SLOW_MOTION.refillMeters) - previousKilometer;
     if (!this.ramming && playerProgress.selectedCar === BOSS_FIRE.car && kilometers > 0) {
       this.manualCharges = Math.min(SHOT.capacity, this.manualCharges + kilometers);
@@ -954,8 +970,14 @@ export class OpenWorldScene extends Phaser.Scene {
       return false;
     });
     if (this.player.isEngineBroken) this.race?.forfeit();
-    this.race?.update(this.getPlayerTrafficState(), this.traffic, this.cameras.main.scrollX, this.viewWidth,
-      this.bossExit ? frameSeconds : seconds);
+    if (!this.missionResult?.panel.isFireHint) {
+      this.race?.update(this.getPlayerTrafficState(), this.traffic, this.cameras.main.scrollX, this.viewWidth,
+        this.bossExit ? frameSeconds : seconds);
+    }
+    if (racingBoss && this.race?.phase !== 'racing') {
+      this.player.resetSlipstream();
+      this.airflow?.clear();
+    }
     if (this.isTutorialRace && this.race?.phase === 'finished' && this.race.result === 'win'
       && !playerProgress.tutorialRewardClaimed) {
       playerProgress.money += OPEN_WORLD_TUTORIAL_RACE.rewardDollars;
@@ -963,14 +985,21 @@ export class OpenWorldScene extends Phaser.Scene {
       this.rewardNoticeRemaining = OPEN_WORLD_TUTORIAL_RACE.rewardMessageSeconds;
       this.rewardNoticeDollars = OPEN_WORLD_TUTORIAL_RACE.rewardDollars;
     }
-    if (this.bossRace && this.race?.result && this.bossTargetMeters === Infinity) {
-      this.bossTargetMeters = this.tripDistanceMeters + BOSS_RACE.nextDriveMeters;
+    if (this.bossRace && this.race?.result && !this.missionResult) {
+      const outcome = this.race.result === 'false-start' ? 'loss' : this.race.result;
       playerProgress.hasFinishedBossRace = true;
-    }
-    if (this.bossRace && this.race?.result === 'win' && this.bossVictoryRemaining === null) {
-      playerProgress.ownedCars[this.bossRace.skin] ??= 'healthy';
+      if (outcome === 'win') {
+        playerProgress.ownedCars[this.bossRace.skin] ??= 'healthy';
+        playerProgress.money += this.bossRace.rewardDollars;
+        playerProgress.bossMetersLeft = BOSS_RACE.nextDriveMeters;
+      } else {
+        playerProgress.bossMetersLeft = this.retryDistance(this.bossRace);
+      }
+      this.bossTargetMeters = this.tripDistanceMeters + playerProgress.bossMetersLeft;
       this.bossExit = null;
-      this.bossVictoryRemaining = BOSS_RACE.victoryPreviewSeconds;
+      this.showResult(new MissionResult(this, { kind: 'boss', boss: this.bossRace, outcome },
+        this.player.isEngineBroken, !!this.mobile));
+      return;
     }
     if (!this.bossRace && !this.isTutorialRace && this.race?.phase === 'finished' && this.race.result === 'win'
       && this.rewardedRace !== this.race) {
@@ -1002,6 +1031,63 @@ export class OpenWorldScene extends Phaser.Scene {
     if (!startAnimationWasActive && !this.missionResult) {
       this.updateCashCoins(seconds, trafficPlayer);
       this.updateMissionCoins(seconds, trafficPlayer, bossBefore);
+    }
+  }
+
+  private updateSlipstream(player: TrafficPlayerState, boss: TrafficCar, seconds: number): void {
+    const rival = boss.state;
+    const gap = Math.abs(player.x - rival.x) - (player.length + rival.length) / 2;
+    const aligned = player.speedX > 0 && rival.speedX > 0 && !boss.airborne
+      && player.occupiedLanes.length === 1 && rival.occupiedLanes.length === 1
+      && player.occupiedLanes[0] === rival.occupiedLanes[0]
+      && gap >= 0 && gap <= SLIPSTREAM.rangeMeters * PIXELS_PER_METER * OPEN_WORLD_MOVEMENT_SCALE;
+    this.player.updateSlipstream(aligned && player.x < rival.x, seconds);
+    boss.updateSlipstream(aligned && rival.x < player.x, seconds);
+  }
+
+  private drawSlipstream(boss: TrafficCar | undefined, seconds: number): void {
+    const air = this.airflow ??= this.add.graphics().setDepth(1);
+    air.clear();
+    const player = this.player.body;
+    const rival = boss?.body;
+    let source: Phaser.GameObjects.Image | undefined;
+    if (rival) {
+      const gap = Math.abs(player.x - rival.x) - (player.displayWidth + rival.displayWidth) / 2;
+      const leader = player.x > rival.x ? player : rival;
+      if (gap > 0 && gap <= SLIPSTREAM.rangeMeters * PIXELS_PER_METER * OPEN_WORLD_MOVEMENT_SCALE
+        && Math.abs(player.y - rival.y) < leader.displayHeight / 2) source = leader;
+    }
+
+    // При обгоне старый след растворяется за прежним лидером.
+    this.wakeSource ??= source;
+    const visible = source && this.wakeSource === source;
+    this.wakeOpacity = Phaser.Math.Clamp(this.wakeOpacity
+      + (visible ? seconds / WAKE_DUST.fadeIn : -seconds / WAKE_DUST.fadeOut), 0, 1);
+    if (this.wakeOpacity === 0) this.wakeSource = undefined;
+    const leader = this.wakeSource;
+    if (leader) {
+      const rearX = leader.x - leader.displayWidth / 2;
+      const opacity = this.wakeOpacity ** 2 * (3 - 2 * this.wakeOpacity);
+      for (const dot of wakeDots) {
+        const age = (this.tripSeconds * dot.cycles + dot.offset) % 1;
+        const x = rearX - age * WAKE_DUST.length;
+        const y = leader.y + dot.spread * leader.displayHeight * (0.32 + age * 0.4);
+        const alpha = opacity * Math.min(1, age * 8) * (1 - age) * 0.65;
+        air.fillStyle(WAKE_DUST.color, alpha).fillRect(x, y, dot.size, dot.size);
+      }
+    }
+    if (!boss || !rival || (!this.player.slipstream && !boss.slipstream)) return;
+    for (const side of [-1, 1]) {
+      for (const body of [player, rival]) {
+        const strength = body === player ? this.player.slipstream : boss.slipstream;
+        if (!strength) continue;
+        for (let i = 0; i < 3; i++) {
+          const phase = (this.tripSeconds * 3 + i / 3) % 1;
+          const x = body.x + (0.5 - phase) * body.displayWidth;
+          const y = body.y + side * (body.displayHeight / 2 + 3 + i * 4);
+          air.lineStyle(2, 0x97eaff, strength * (1 - phase) * 0.8).lineBetween(x, y, x - 28, y);
+        }
+      }
     }
   }
 
@@ -1051,11 +1137,17 @@ export class OpenWorldScene extends Phaser.Scene {
     return true;
   }
 
+  private retryDistance(boss: BossEncounter): number {
+    return boss.skin === BOSS_ENCOUNTERS[0].skin ? BOSS_RACE.firstRetryMeters : BOSS_RACE.retryMeters;
+  }
+
   private endBossApproach(accept: boolean): void {
     const encounter = this.bossApproach;
     if (!encounter) return;
     this.bossApproach = null;
-    if (!accept) this.bossTargetMeters = this.tripDistanceMeters + BOSS_RACE.nextDriveMeters;
+    // Если игрок прервёт начатую гонку выходом в гараж, сохранится дистанция реванша.
+    playerProgress.bossMetersLeft = this.retryDistance(encounter.boss);
+    if (!accept) this.bossTargetMeters = this.tripDistanceMeters + playerProgress.bossMetersLeft;
     const progress = encounter.besideSeconds / BOSS_APPROACH.previewSeconds;
     if (progress > 0) {
       this.bossExit = {
@@ -1068,6 +1160,7 @@ export class OpenWorldScene extends Phaser.Scene {
     if (accept) {
       this.bossTargetMeters = Infinity;
       this.bossRace = encounter.boss;
+      encounter.car.aggressiveBoss = encounter.boss.skin !== BOSS_ENCOUNTERS[0].skin;
       const bossMaximumKmh = Phaser.Math.Between(...encounter.boss.speedRange);
       this.race = new OpenWorldRace(encounter.car, [], bossMaximumKmh, encounter.boss.accelerationMultiplier, encounter.boss.raceSeconds);
       this.isTutorialRace = false;
@@ -1409,6 +1502,9 @@ export class OpenWorldScene extends Phaser.Scene {
         if (repair === 'shot') {
           this.manualCharges = SHOT.capacity;
           coin.image.destroy();
+          if (this.race?.phase === 'racing' && this.bossRace?.skin === SHOT_COIN_UNLOCK_CAR && claimFireHint()) {
+            this.showResult(new MissionResult(this, { kind: 'fireHint', texture: SHOT_COIN.texture }, false, !!this.mobile));
+          }
         } else if (repair) {
           if (bossFirst && this.race) this.race.opponentHealth = Math.min(100, this.race.opponentHealth + REPAIR_BUFF.health);
           else this.player.collectRepair();
@@ -1490,11 +1586,14 @@ export class OpenWorldScene extends Phaser.Scene {
 
   private showMissionResult(kind: MissionKind, score: number, reward: number): void {
     playerProgress.money += reward;
+    const mission = MISSIONS[kind];
+    this.showResult(new MissionResult(this, { kind, title: mission.title, texture: mission.coin.texture, score, reward },
+      this.player.isEngineBroken, !!this.mobile));
+  }
+
+  private showResult(panel: MissionResult): void {
     this.slowMotionActive = false;
     this.crushPauseSeconds = 0;
-    const mission = MISSIONS[kind];
-    const panel = new MissionResult(this, kind, mission.title, mission.coin.texture,
-      score, reward, this.player.isEngineBroken, !!this.mobile);
     panel.root.setDepth(PAUSE_OVERLAY_DEPTH).setAlpha(0);
     this.missionResult = { panel, phase: 'slowing', progress: 0, pressed: false };
     this.hud?.setVisible(false);
@@ -1513,12 +1612,16 @@ export class OpenWorldScene extends Phaser.Scene {
           this.scene.start('MenuScene', { tripStartMoney: this.tripStartMoney });
           return;
         }
+        if (!panel.isFireHint && this.bossRace) {
+          this.bossRace = null;
+          this.race = null;
+        }
         result.phase = 'resuming';
       } else panel.update(seconds);
       return;
     }
 
-    const duration = CHALLENGES.transitionSeconds;
+    const duration = panel.isFireHint ? FIRE_HINT_TRANSITION_SECONDS : CHALLENGES.transitionSeconds;
     const direction = phase === 'slowing' ? 1 : -1;
     const next = progress + direction * seconds / duration;
     const t = next < 1e-9 ? 0 : next > 1 - 1e-9 ? 1 : next;
@@ -2044,7 +2147,8 @@ export class OpenWorldScene extends Phaser.Scene {
 
   private resolveRearEndContacts(
     playerBefore: TrafficPlayerState,
-    trafficBefore: { car: TrafficCar; body: Phaser.GameObjects.Image; state: TrafficPlayerState }[]
+    trafficBefore: { car: TrafficCar; body: Phaser.GameObjects.Image; state: TrafficPlayerState }[],
+    bossRearImpact?: TrafficCar
   ): boolean {
     const opponent = this.race?.opponent ?? this.bossApproach?.car;
     const regularDrive = !this.laneTutorial && !this.challengeTutorial && !this.isTutorialRace;
@@ -2123,8 +2227,16 @@ export class OpenWorldScene extends Phaser.Scene {
           const { cameraSeconds, cameraIntensity } = REAR_END_IMPACT.light;
           this.cameras.main.shake(cameraSeconds * 1000, cameraIntensity, true);
         }
-        if (car === opponent) car.limitRaceSpeed(leaderSpeed);
-        else car.brakeAfterCrash(maximumX, leaderSpeed);
+        if (car === opponent) {
+          let contactSpeed = leaderSpeed;
+          if (this.bossRace && this.race?.phase === 'racing' && obstacle.car?.isCivilian && !obstacle.blocked) {
+            const pushing = !follower.after.braking && follower.after.occupiedLanes.length === 1;
+            contactSpeed = obstacle.car.pushFromBehind(follower.after.speedX, obstacle.car === bossRearImpact,
+              pushing ? follower.state.speedX : undefined, true);
+            obstacle.after = obstacle.car.state;
+          }
+          car.limitRaceSpeed(contactSpeed);
+        } else car.brakeAfterCrash(maximumX, leaderSpeed);
       }
       follower.body.x = Math.min(follower.body.x, maximumX);
       follower.after = follower.car ? follower.car.state : this.getPlayerTrafficState();
@@ -2199,6 +2311,10 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private clearCollisionEffects(): void {
+    this.airflow?.destroy();
+    this.airflow = undefined;
+    this.wakeSource = undefined;
+    this.wakeOpacity = 0;
     this.clearDriftSmoke();
     for (const [body, shake] of this.collisionShakes) {
       if (body.scene) body.setOrigin(shake.originX, shake.originY);
@@ -2545,42 +2661,8 @@ export class OpenWorldScene extends Phaser.Scene {
     dialog.showModal();
   }
 
-  private openBossVictoryDialog(): void {
-    const boss = this.bossRace;
-    if (!boss || this.wagerOverlay) return;
-    this.bossVictoryRemaining = null;
-    this.bossRace = null;
-    this.race = null;
-    const dialog = document.createElement('dialog');
-    dialog.className = 'wager-dialog';
-    dialog.setAttribute('aria-labelledby', 'boss-victory-title');
-    dialog.innerHTML = `
-      <h2 id="boss-victory-title">Победа!</h2>
-      <p>${boss.name} теперь в гараже.</p>
-      <div class="wager-actions">
-        <button type="button">Продолжить</button>
-        <button type="button">В гараж</button>
-      </div>
-    `;
-    dialog.querySelectorAll('button').forEach((button, index) => {
-      button.addEventListener('click', () => {
-        if (this.wagerOverlay !== dialog) return;
-        this.closeWagerDialog();
-        if (index === 1) this.returnToGarage();
-      });
-    });
-    dialog.addEventListener('keydown', event => event.stopPropagation());
-    dialog.addEventListener('cancel', event => {
-      event.preventDefault();
-      if (this.wagerOverlay === dialog) this.closeWagerDialog();
-    });
-    document.body.append(dialog);
-    this.wagerOverlay = dialog;
-    dialog.showModal();
-  }
-
   private sendBrokenCarToGarage(): void {
-    if (!this.crushPauseSeconds && !this.wagerOverlay && this.bossVictoryRemaining === null
+    if (!this.crushPauseSeconds && !this.wagerOverlay
       && !this.timeAttackIntro && !this.missionResult && this.player?.isEngineBroken && this.player.currentSpeed === 0) {
       this.scene.start('MenuScene', { tripStartMoney: this.tripStartMoney });
     }
@@ -2600,7 +2682,7 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private canFinishTrip(): boolean {
-    return this.canOpenGarage() && this.bossVictoryRemaining === null
+    return this.canOpenGarage()
       && this.workshopDeparture === 'driving' && this.tripStartElapsed === null;
   }
 
@@ -2688,8 +2770,7 @@ export class OpenWorldScene extends Phaser.Scene {
           this.cameraZoomRemaining = Phaser.Math.FloatBetween(settings.minSeconds, settings.maxSeconds);
         }
       }
-      const bossPreview = this.bossVictoryRemaining !== null ? 1
-        : (this.bossApproach?.besideSeconds ?? 0) / BOSS_APPROACH.previewSeconds;
+      const bossPreview = (this.bossApproach?.besideSeconds ?? 0) / BOSS_APPROACH.previewSeconds;
       const zoomTarget = this.cameraZoomTarget * (1 + BOSS_APPROACH.zoomIncrease * (this.isSlowingTime ? 1 : bossPreview));
       if (this.bossExit) {
         const remaining = this.bossExit.remaining / BOSS_APPROACH.exitSeconds;
@@ -2956,7 +3037,7 @@ export class OpenWorldScene extends Phaser.Scene {
     const bossMessage = this.bossApproach
       ? this.bossApproach.besideSeconds >= BOSS_APPROACH.previewSeconds
         ? `${this.bossApproach.boss.nickname ?? this.bossApproach.boss.name}${this.mobile ? '' : '\nE — начать · Q — отказаться'}` : this.bossApproach.boss.name
-      : this.bossRace && this.bossVictoryRemaining !== null ? `${this.bossRace.name} теперь в гараже` : '';
+      : '';
     const message = this.player.isEngineBroken ? damageMessage
       : [departureMessage, tutorialMessage, this.race?.message, bossMessage, this.rewardNoticeRemaining > 0
         ? `Награда: +$${this.rewardNoticeDollars}.\nДеньги нужны для покупки машин и ремонта.` : '',
@@ -2965,6 +3046,8 @@ export class OpenWorldScene extends Phaser.Scene {
     const activeBossRace = this.bossRace && this.race?.phase === 'racing' ? this.race : null;
     this.bossGapText?.setVisible(false);
     this.opponentHealthBar?.setVisible(false);
+    const draftBoss = activeBossRace?.opponent.aggressiveBoss ? activeBossRace.opponent : undefined;
+    if (draftBoss || this.wakeSource) this.drawSlipstream(draftBoss, seconds);
     if (activeBossRace) {
       const body = activeBossRace.opponent.body;
       const left = this.cameras.main.scrollX;
@@ -3008,7 +3091,7 @@ export class OpenWorldScene extends Phaser.Scene {
     const showNitro = playerProgress.selectedCar === 'boss-5' && this.workshopDeparture === 'driving';
     const showFire = this.hasManualFire && this.workshopDeparture === 'driving';
     this.ammoPanel?.setVisible(showFire);
-    if (showFire) this.ammoText?.setText(`${this.manualCharges}/${SHOT.capacity}`);
+    if (showFire) this.ammoText?.setText(`${this.mobile ? 'Огонь' : 'B'} · ${this.manualCharges}/${SHOT.capacity}`);
     this.speedBuffPanel?.setVisible(this.speedBuffRemaining > 0 || (!this.mobile && showNitro));
     if (this.speedBuffRemaining > 0) {
       this.speedBuffTitle?.setText(`БУСТ +${SPEED_BUFF.maxSpeedBonusKmh} км/ч`);

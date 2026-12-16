@@ -10,14 +10,25 @@ export const UPGRADES = {
   brakes: { label: 'Тормоза', percent: 10 },
 } as const;
 export type Upgrade = keyof typeof UPGRADES;
-export const UPGRADE_PRICES = [100, 200, 300] as const;
+export const MAX_UPGRADE_LEVEL = 3;
+const FIRST_UPGRADE_PRICE: Partial<Record<PlayerCarId, number>> = {
+  'starter-nissan': 100, 'boss-rustlab': 150, 'shop-boss9': 200,
+  'shop-sonic': 250, 'boss-5': 300, 'shop-rustlab': 350,
+  'boss-6': 400, 'shop-rustlab2': 450, 'boss-7': 500,
+};
+
+export function upgradePrice(id: PlayerCarId, level: number): number | undefined {
+  if (level >= MAX_UPGRADE_LEVEL) return undefined;
+  return (FIRST_UPGRADE_PRICE[id] ?? 100) * (level + 1);
+}
 
 interface PlayerProgress {
   health: Partial<Record<PlayerCarId, number>>;
   upgrades: Partial<Record<PlayerCarId, Partial<Record<Upgrade, number>>>>;
   money: number;
   tutorialRewardClaimed: boolean;
-  hasStartedTrip: boolean;
+  fireHintSeen: boolean;
+  bossMetersLeft?: number;
   hasFinishedBossRace: boolean;
   tutorialCompleted: boolean;
   recoveryCar: PlayerCarId | null;
@@ -34,8 +45,8 @@ export const playerProgress: PlayerProgress = {
   upgrades: {},
   money: 0,
   tutorialRewardClaimed: false,
+  fireHintSeen: false,
   tutorialCompleted: false,
-  hasStartedTrip: false,
   hasFinishedBossRace: false,
   recoveryCar: null,
   freeDriveHintPending: false,
@@ -43,6 +54,12 @@ export const playerProgress: PlayerProgress = {
   transmissionMode: 'manual',
   ownedCars: { 'starter-nissan': 'healthy' },
 };
+
+export function claimFireHint(): boolean {
+  if (playerProgress.fireHintSeen) return false;
+  playerProgress.fireHintSeen = true;
+  return true;
+}
 
 export function buyShopCar(id: ShopCarId): boolean {
   const condition = playerProgress.ownedCars[id];
@@ -66,7 +83,7 @@ export function upgradeFactor(id: PlayerCarId, kind: Upgrade): number {
 
 export function buyUpgrade(id: PlayerCarId, kind: Upgrade): boolean {
   const level = upgradeLevel(id, kind);
-  const price = UPGRADE_PRICES[level];
+  const price = upgradePrice(id, level);
   if (!playerProgress.ownedCars[id] || price === undefined || playerProgress.money < price) return false;
   playerProgress.money -= price;
   (playerProgress.upgrades[id] ??= {})[kind] = level + 1;

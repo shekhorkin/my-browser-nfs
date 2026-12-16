@@ -6,6 +6,7 @@ export const GAME_RENDER_SCALE = 1.5;
 export const LANE_SPACING = 80;
 // Масштаб для отображения скорости: пиксели/с ÷ пиксели/метр × 3.6 = км/ч.
 export const PIXELS_PER_METER = 6;
+export const SPEED_LIMIT_KMH = 320;
 
 // Длина машины в игре; высота рассчитывается по пропорциям её PNG без прозрачных полей.
 export const CAR_LENGTH = 96;
@@ -96,13 +97,18 @@ export const ROAD_LANE_COUNT = 3;
 // Скорость перемещения по миру относительно показаний приборов и расчёта двигателя.
 export const WORKSHOP_MOVEMENT_SCALE = 3.5;
 export const OPEN_WORLD_MOVEMENT_SCALE = WORKSHOP_MOVEMENT_SCALE / 1.5 * 1.2;
+export const SLIPSTREAM = {
+  rangeMeters: 30, activationSeconds: 0.5, fadeSeconds: 1,
+  accelerationBonus: 0.3, speedBonusKmh: 15,
+} as const;
+
 // Монеты заданий: размеры и зазоры — мировые пиксели, интервалы — секунды.
 export const MISSION_COINS = {
   diameter: 52,
   pickupRadiusRatio: 0.4,
-  firstSpawnSeconds: 8,
-  spawnMinSeconds: 8,
-  spawnMaxSeconds: 12,
+  firstSpawnSeconds: 12,
+  spawnMinSeconds: 12,
+  spawnMaxSeconds: 18,
   retrySeconds: 0.5,
   screenMargin: 80,
   trafficClearance: 160,
@@ -509,7 +515,7 @@ export const NEEDLE_SOURCE_LENGTH = 260;
 export const GAUGE_START_ANGLE = 140;
 export const GAUGE_SWEEP_ANGLE = 260;
 export const DASHBOARD_MAX_RPM = 8000;
-export const DASHBOARD_MAX_KMH = 280;
+export const DASHBOARD_PRINTED_KMH = 280;
 
 // Скорости — в пикселях/с, ускорение и замедление — в пикселях/с².
 export const FRICTION = 110;

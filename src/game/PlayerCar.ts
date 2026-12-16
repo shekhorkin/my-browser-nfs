@@ -12,12 +12,13 @@ import {
   LAUNCH_LOW_MULTIPLIER, LAUNCH_WHEELSPIN_MULTIPLIER,
   SHIFT_GAUGE_GREEN_START, SHIFT_GAUGE_RED_START, CAR_MARKER_LIGHTS,
   CAR_EXHAUST, ENGINE_IDLE_RPM, ENGINE_MAX_RPM, COLLISION_DAMAGE, HOOD_SMOKE,
-  PIXELS_PER_METER, KMH_PER_MPS, SPEED_BUFF, REPAIR_BUFF,
+  PIXELS_PER_METER, KMH_PER_MPS, SPEED_LIMIT_KMH, SPEED_BUFF, REPAIR_BUFF, SLIPSTREAM,
   TRAFFIC_SHIFT_UP_RATIO, TRAFFIC_SHIFT_DOWN_RATIO,
 } from './balance/gameBalance';
 
 const REVERSE_GEAR = 0;
 const NEUTRAL_GEAR = 1;
+const SPEED_LIMIT = SPEED_LIMIT_KMH / KMH_PER_MPS * PIXELS_PER_METER;
 const MAX_SPEED = GEARS[GEARS.length - 1].maxSpeed;
 const MAX_REVERSE_SPEED = GEARS[REVERSE_GEAR].maxSpeed;
 const SHIELD_OUTLINE = { padding: 4, width: 2, alpha: 0.55 } as const;
@@ -35,6 +36,8 @@ export class PlayerCar {
   private accelerationMultiplier = 1;
   private speedMultiplier = 1;
   private speedBuffActive = false;
+  private draftSeconds = 0;
+  private draftStrength = 0;
   private performance?: CarPerformance;
   private shield = false;
   private shieldOutline?: Phaser.GameObjects.Graphics;
@@ -85,6 +88,7 @@ export class PlayerCar {
     this.health = condition === 'broken' ? 0 : condition === 'damaged' ? playerProgress.health[id] ?? (100 - COLLISION_DAMAGE.mediumLoss) : 100;
     this.engineBroken = condition === 'broken';
     this.setBoost();
+    this.resetSlipstream();
     this.speedBuffActive = false;
     this.shiftRemaining = 0;
     this.launchRemaining = 0;
@@ -103,7 +107,7 @@ export class PlayerCar {
   }
 
   addForwardImpulse(speedGain: number): void {
-    this.speed += speedGain;
+    this.speed = Math.min(SPEED_LIMIT, this.speed + speedGain);
   }
 
   limitForwardSpeed(maximumSpeed: number): void {
@@ -122,11 +126,24 @@ export class PlayerCar {
 
   get maximumForwardSpeed(): number {
     if (this.engineBroken) return 0;
-    return MAX_SPEED * this.gearSpeedMultiplier + this.speedBonus;
+    return Math.min(SPEED_LIMIT, MAX_SPEED * this.gearSpeedMultiplier + this.speedBonus);
   }
 
   private get speedBonus(): number {
-    return this.speedBuffActive ? SPEED_BUFF.maxSpeedBonusKmh / KMH_PER_MPS * PIXELS_PER_METER : 0;
+    return ((this.speedBuffActive ? SPEED_BUFF.maxSpeedBonusKmh : 0)
+      + this.draftStrength * SLIPSTREAM.speedBonusKmh) / KMH_PER_MPS * PIXELS_PER_METER;
+  }
+
+  get slipstream(): number { return this.draftStrength; }
+
+  resetSlipstream(): void {
+    this.draftSeconds = this.draftStrength = 0;
+  }
+
+  updateSlipstream(inWake: boolean, seconds: number): void {
+    this.draftSeconds = inWake ? this.draftSeconds + seconds : 0;
+    if (this.draftSeconds + 1e-9 >= SLIPSTREAM.activationSeconds) this.draftStrength = 1;
+    else this.draftStrength = Math.max(0, this.draftStrength - seconds / SLIPSTREAM.fadeSeconds);
   }
 
   setSpeedBuff(active: boolean): void {
@@ -281,7 +298,7 @@ export class PlayerCar {
   private getGearMaxSpeed(gear = this.gear): number {
     const transmission = this.performance?.transmission;
     const normalMaximum = MAX_SPEED * this.gearSpeedMultiplier;
-    const buffMultiplier = gear > NEUTRAL_GEAR ? 1 + this.speedBonus / normalMaximum : 1;
+    const buffMultiplier = gear > NEUTRAL_GEAR ? Math.min(SPEED_LIMIT, normalMaximum + this.speedBonus) / normalMaximum : 1;
     if (transmission && gear > NEUTRAL_GEAR) {
       const wheelRpm = this.engine.maxRpm / transmission.gears[gear - NEUTRAL_GEAR - 1].ratio / transmission.finalDrive;
       return wheelRpm / 60 * Math.PI * transmission.wheelDiameterMeters * PIXELS_PER_METER * this.speedMultiplier * buffMultiplier;
@@ -482,7 +499,7 @@ export class PlayerCar {
   // Трафик появляется уже на ходу; игрок по-прежнему начинает на нейтрали.
   startDriving(speed: number, preserveSpeedAboveLimit = false): void {
     if (this.engineBroken) return;
-    this.speed = preserveSpeedAboveLimit ? Math.max(0, speed) : Phaser.Math.Clamp(speed, 0, MAX_SPEED * this.gearSpeedMultiplier);
+    this.speed = Phaser.Math.Clamp(speed, 0, preserveSpeedAboveLimit ? SPEED_LIMIT : this.maximumForwardSpeed);
     this.gear = NEUTRAL_GEAR + 1;
     while (this.gear < this.lastGear && this.speed > this.getGearMaxSpeed()) this.gear += 1;
     this.shiftRemaining = 0;
@@ -542,7 +559,7 @@ export class PlayerCar {
     const brakeForce = this.brakes?.update(seconds, this.speed, brake && !gas) ?? BRAKE_FORCE;
     const gearDirection = this.gear > NEUTRAL_GEAR ? 1 : GEARS[this.gear].direction;
     const gearMaxSpeed = gearDirection > 0
-      ? Math.min(this.getGearMaxSpeed(), MAX_SPEED * this.gearSpeedMultiplier + this.speedBonus) : this.getGearMaxSpeed();
+      ? Math.min(this.getGearMaxSpeed(), this.maximumForwardSpeed) : this.getGearMaxSpeed();
     if (gearDirection === 0 || (this.isShifting && !transmission)) {
       this.engine.updateFree(seconds, gas && !brake);
     } else {
@@ -572,7 +589,7 @@ export class PlayerCar {
       this.speed = direction > 0 ? Math.max(this.speed, speedFloor) : Math.min(this.speed, -speedFloor);
     }
     // После буста скорость снижается физикой, без мгновенного обрезания до обычного лимита.
-    const forwardLimit = Math.max(MAX_SPEED * this.gearSpeedMultiplier + this.speedBonus, previousSpeed);
+    const forwardLimit = Math.max(this.maximumForwardSpeed, previousSpeed);
     this.speed = Phaser.Math.Clamp(this.speed, -MAX_REVERSE_SPEED, forwardLimit);
     // Масштаб меняет пройденный путь, сохраняя показания приборов и время разгона/торможения.
     this.body.x += this.speed * seconds * this.movementScale;
@@ -580,6 +597,7 @@ export class PlayerCar {
   }
 
   private getAcceleration(): number {
+    const draft = this.gear > NEUTRAL_GEAR ? 1 + this.draftStrength * SLIPSTREAM.accelerationBonus : 1;
     const launchFactor = (this.launchRemaining > 0 ? this.launchMultiplier : 1)
       * (this.speedBuffActive && this.gear > NEUTRAL_GEAR ? SPEED_BUFF.accelerationMultiplier : 1);
     const transmission = this.performance?.transmission;
@@ -588,11 +606,11 @@ export class PlayerCar {
       const kmh = this.speed / PIXELS_PER_METER * KMH_PER_MPS;
       const traction = gear.accelerationMps2 * this.engine.torque / this.engine.peakTorque * launchFactor
         * this.accelerationMultiplier * (this.performance?.accelerationMultiplier ?? 1);
-      return Math.max(0, traction - transmission.dragMps2At100Kmh * (kmh / 100) ** 2) * PIXELS_PER_METER;
+      return Math.max(0, traction - transmission.dragMps2At100Kmh * (kmh / 100) ** 2) * PIXELS_PER_METER * draft;
     }
     const gear = GEARS[this.gear];
     // acceleration задаёт усиление тяги коробкой в игровых единицах.
-    return gear.acceleration * this.engine.torque / ENGINE_PEAK_TORQUE * launchFactor
+    return gear.acceleration * this.engine.torque / ENGINE_PEAK_TORQUE * launchFactor * draft
       * this.accelerationMultiplier * (this.performance?.accelerationMultiplier ?? 1);
   }
 
@@ -631,7 +649,7 @@ export class PlayerCar {
   launch(speed: number): void {
     if (this.engineBroken) return;
     const direction = this.gear > NEUTRAL_GEAR ? 1 : GEARS[this.gear].direction;
-    this.speed = direction * Math.min(this.getGearMaxSpeed(), Math.max(0, speed));
+    this.speed = direction * Math.min(SPEED_LIMIT, this.getGearMaxSpeed(), Math.max(0, speed));
   }
 
   coast(seconds: number): void {

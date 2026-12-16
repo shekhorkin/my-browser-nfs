@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import garageUrl from '../assets/garage-background.png';
 import { preloadCars, createCarSprite, getCarSize } from './carSprites';
 import { PLAYER_CARS, SHOP_CAR_IDS, type PlayerCarId } from './balance/playerCarBalance';
-import { playerProgress, buyUpgrade, upgradeLevel, upgradeFactor, repairPrice, UPGRADES, UPGRADE_PRICES, type Upgrade, selectOwnedCar, buyShopCar, repairCar, type TransmissionMode } from './playerProgress';
+import { playerProgress, buyUpgrade, upgradeLevel, upgradeFactor, repairPrice, UPGRADES, upgradePrice, MAX_UPGRADE_LEVEL, type Upgrade, selectOwnedCar, buyShopCar, repairCar, type TransmissionMode } from './playerProgress';
 import {
   GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE,
 } from './balance/gameBalance';
@@ -148,7 +148,7 @@ export class MenuScene extends Phaser.Scene {
     const maximum = condition === 'broken' ? 0 : car.maxKmh * upgradeFactor(id, 'speed');
     const shift = car.shiftSeconds;
     this.text(328, 565, 'МАКС. СКОРОСТЬ', 11, TEXT.muted);
-    this.text(328, 596, `${Math.round(maximum)} км/ч`, 25);
+    this.text(328, 596, `${Math.round(maximum + 1e-9)} км/ч`, 25);
     this.text(522, 565, 'ПЕРЕКЛЮЧЕНИЕ', 11, TEXT.muted);
     this.text(522, 596, `${shift.toFixed(2).replace('.', ',')} с`, 25);
     this.text(718, 565, 'СОСТОЯНИЕ', 11, TEXT.muted);
@@ -158,10 +158,10 @@ export class MenuScene extends Phaser.Scene {
     this.text(916, 139, 'УЛУЧШЕНИЯ', 13, TEXT.muted);
     (Object.keys(UPGRADES) as Upgrade[]).forEach((kind, index) => {
       const level = upgradeLevel(id, kind);
-      const price = UPGRADE_PRICES[level];
+      const price = upgradePrice(id, level);
       const y = 175 + index * 92;
       const { label, percent } = UPGRADES[kind];
-      this.text(916, y, `${label} · ${level}/${UPGRADE_PRICES.length}`, 17);
+      this.text(916, y, `${label} · ${level}/${MAX_UPGRADE_LEVEL}`, 17);
       const effect = price === undefined ? `Максимум · +${level * percent}%` : `+${level * percent}% → +${(level + 1) * percent}%   $${price}`;
       this.button(916, y + 28, 308, 38, effect, () => {
         if (buyUpgrade(id, kind)) this.drawGarage();

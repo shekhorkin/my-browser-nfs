@@ -7,7 +7,7 @@ import {
   DASHBOARD_WIDTH, DASHBOARD_SOURCE_WIDTH, DASHBOARD_SOURCE_HEIGHT,
   DASHBOARD_BOTTOM_MARGIN, RPM_PIVOT_X, SPEED_PIVOT_X, GAUGE_PIVOT_Y,
   GEAR_DISPLAY_X, GEAR_DISPLAY_Y, NEEDLE_SOURCE_LENGTH,
-  GAUGE_START_ANGLE, GAUGE_SWEEP_ANGLE, DASHBOARD_MAX_RPM, DASHBOARD_MAX_KMH,
+  GAUGE_START_ANGLE, GAUGE_SWEEP_ANGLE, DASHBOARD_MAX_RPM, DASHBOARD_PRINTED_KMH, SPEED_LIMIT_KMH,
 } from './balance/gameBalance';
 
 // Радиус подсветки тахометра на исходной картинке приборной панели.
@@ -48,6 +48,7 @@ export class Dashboard {
       .setStrokeStyle(RPM_HIGHLIGHT_LINE_WIDTH, RPM_HIGHLIGHT_COLOR)
       .setScrollFactor(0).setDepth(HUD_DEPTH + 1).setVisible(false);
     this.rpmNeedle = this.createNeedle(x + RPM_PIVOT_X * scale, pivotY, NEEDLE_SOURCE_LENGTH * scale);
+    this.extendSpeedScale(x + SPEED_PIVOT_X * scale, pivotY, scale);
     this.speedNeedle = this.createNeedle(x + SPEED_PIVOT_X * scale, pivotY, NEEDLE_SOURCE_LENGTH * scale);
     this.gearText = scene.add.text(x + GEAR_DISPLAY_X * scale, y + GEAR_DISPLAY_Y * scale,
       player.currentGear, {
@@ -64,7 +65,7 @@ export class Dashboard {
   update(): void {
     this.updateRpmZone();
     const kmh = Math.abs(this.player.currentSpeed) / PIXELS_PER_METER * KMH_PER_MPS;
-    const speedProgress = Phaser.Math.Clamp(kmh / DASHBOARD_MAX_KMH, 0, 1);
+    const speedProgress = Math.min(kmh, SPEED_LIMIT_KMH) / DASHBOARD_PRINTED_KMH;
     const rpmProgress = Phaser.Math.Clamp(this.player.currentRpm / DASHBOARD_MAX_RPM, 0, 1);
     this.speedNeedle.setAngle(GAUGE_START_ANGLE + speedProgress * GAUGE_SWEEP_ANGLE);
     this.rpmNeedle.setAngle(GAUGE_START_ANGLE + rpmProgress * GAUGE_SWEEP_ANGLE);
@@ -72,6 +73,22 @@ export class Dashboard {
       .setColor(this.player.isShifting ? '#facc15'
         : (this.player.currentGear === 'N' ? this.player.isGoodLaunchRpm : this.player.isGoodShiftRpm)
           ? '#22c55e' : '#ffffff');
+  }
+
+  // Продолжаем разметку PNG за 280 км/ч, сохраняя углы всех существующих отметок.
+  private extendSpeedScale(x: number, y: number, scale: number): void {
+    const ticks = this.scene.add.graphics().setScrollFactor(0).setDepth(HUD_DEPTH + 1);
+    for (let kmh = DASHBOARD_PRINTED_KMH + 10; kmh <= SPEED_LIMIT_KMH; kmh += 10) {
+      const angle = Phaser.Math.DegToRad(GAUGE_START_ANGLE + kmh / DASHBOARD_PRINTED_KMH * GAUGE_SWEEP_ANGLE);
+      const dx = Math.cos(angle) * scale, dy = Math.sin(angle) * scale;
+      const major = kmh === SPEED_LIMIT_KMH;
+      const inner = major ? 274 : 292;
+      ticks.lineStyle(major ? 1.2 : 0.8, RPM_TRACK.tickColor)
+        .lineBetween(x + dx * inner, y + dy * inner, x + dx * 306, y + dy * 306);
+      if (major) this.scene.add.text(x + dx * 225, y + dy * 225, String(kmh), {
+        resolution: GAME_RENDER_SCALE, fontFamily: 'sans-serif', fontSize: '9px', color: '#f4f1dc',
+      }).setOrigin(0.5).setScrollFactor(0).setDepth(HUD_DEPTH + 1);
+    }
   }
 
   private updateRpmZone(): void {
