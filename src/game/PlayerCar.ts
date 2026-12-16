@@ -133,9 +133,9 @@ export class PlayerCar {
     this.speedBuffActive = active && !this.engineBroken;
   }
 
-  collectRepair(): void {
+  collectRepair(shieldOnly = false): void {
     if (this.engineBroken) return;
-    if (this.health === 100) {
+    if (shieldOnly || this.health === 100) {
       if (!this.shield) {
         const { displayWidth, displayHeight, depth, scene } = this.body;
         const { padding, width, alpha } = SHIELD_OUTLINE;

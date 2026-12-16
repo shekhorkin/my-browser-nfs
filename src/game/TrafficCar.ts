@@ -93,6 +93,22 @@ export class TrafficCar {
 
   get airborne(): boolean { return this.flightRemaining > 0; }
 
+  private ramHealth = 100;
+  private smokeDelay = 0;
+
+  resetRamDamage(): void {
+    this.ramHealth = 100;
+    this.smokeDelay = 0;
+  }
+
+  takeRamHit(impact: 'light' | 'medium' | 'strong'): boolean {
+    if (!this.isCivilian || this.isStoppingAfterCrash || impact === 'light') return false;
+    this.ramHealth = Math.max(0, this.ramHealth - (impact === 'strong' ? 100 : 50));
+    if (this.ramHealth > 0) return false;
+    this.launchWreck();
+    return true;
+  }
+
   launchWreck(): void {
     if (this.isStoppingAfterCrash) return;
     this.brakeAfterCrash(this.body.x, this.state.speedX);
@@ -431,6 +447,16 @@ export class TrafficCar {
     vehicles: readonly TrafficPlayerState[] = [], allowRespawn = true, selfIndex = -1
   ): void {
     this.justLanded = false;
+    if (this.ramHealth === 50 && !this.isStoppingAfterCrash) {
+      this.smokeDelay -= seconds;
+      if (this.smokeDelay <= 0) {
+        this.smokeDelay = 0.15;
+        const x = this.body.x + this.body.displayWidth * 0.32;
+        const puff = this.scene.add.circle(x, this.body.y, 5, 0x8995a4, 0.55).setDepth(this.body.depth + 1);
+        this.scene.tweens.add({ targets: puff, x: x - 16, scale: 2, alpha: 0,
+          duration: 450, onComplete: () => puff.destroy() });
+      }
+    }
     if (this.crashSpeed !== null) {
       const movement = this.pushedByThrottle ? { speed: this.crashSpeed, distance: this.crashSpeed * seconds }
         : coast(this.crashSpeed, seconds, OPEN_WORLD_BRAKE_FORCE + OPEN_WORLD_FRICTION);

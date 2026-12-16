@@ -124,14 +124,15 @@ export const CASH_COINS = {
   valueDollars: 1,
   depth: 0,
 } as const;
-export const TIMED_DISTANCE_MISSION = {
-  distanceMeters: 500,
-  stepMeters: 100,
-  firstBossCapMeters: 700,
-  secondBossCapMeters: 900,
-  stepSeconds: 1,
-  durationSeconds: 20,
-  rewardDollars: 100,
+export const CHALLENGES = {
+  sprintMeters: 1000,
+  sprintRewardFactor: 5000,
+  durationSeconds: 30,
+  trafficMultiplier: 2,
+  pickupRate: 6,
+  shotReward: 10,
+  ramReward: 15,
+  resultSeconds: 2.5,
 } as const;
 export const TIME_ATTACK_INTRO = {
   durationSeconds: 2,
