@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import garageUrl from '../assets/garage-background.png';
+import musicUrl from '../assets/audio/music/garage.mp3';
 import hoverUrl from '../assets/audio/menu/ui-hover.wav';
 import clickUrl from '../assets/audio/menu/ui-click.wav';
 import carSelectUrl from '../assets/audio/menu/ui-car-select.wav';
@@ -23,6 +24,7 @@ const COLOR = { panel: 0x08121c, border: 0x283e4e, button: 0x152534, accent: 0xf
 const TEXT = { white: '#eef4fb', muted: '#96a9bb', teal: '#59dbcb', yellow: '#ffd275' };
 const BALANCE_ANIMATION_MS = 1200;
 const HOVER_INTERVAL_MS = 80;
+const GARAGE_MUSIC = { volume: 0.15, fadeInMs: 1000, fadeOutMs: 500 };
 type MenuSound = 'ui-hover' | 'ui-click' | 'ui-car-select' | 'ui-purchase' | 'ui-upgrade'
   | 'ui-nitro' | 'ui-repair' | 'ui-denied';
 
@@ -45,6 +47,9 @@ export class MenuScene extends Phaser.Scene {
   private scrollThumbHeight = 0;
   private balanceTween?: Phaser.Tweens.Tween;
   private nextHoverAt = 0;
+  private music?: HTMLAudioElement;
+  private musicGain?: GainNode;
+  private musicFrame = 0;
   constructor() {
     super('MenuScene');
   }
@@ -70,7 +75,62 @@ export class MenuScene extends Phaser.Scene {
     if (this.cache?.audio.exists(key)) this.sound.play(key);
   }
 
+  private startMusic(): void {
+    if (!this.music) {
+      this.music = new Audio(musicUrl);
+      this.music.loop = true;
+      // На телефонах громкость самого HTMLAudioElement может не регулироваться.
+      if (this.sound instanceof Phaser.Sound.WebAudioSoundManager) {
+        const { context, destination } = this.sound;
+        this.musicGain = context.createGain();
+        context.createMediaElementSource(this.music).connect(this.musicGain).connect(destination);
+      }
+    }
+    const music = this.music;
+    cancelAnimationFrame(this.musicFrame);
+    music.pause();
+    music.currentTime = 0;
+    if (this.musicGain) this.musicGain.gain.value = 0;
+    else music.volume = 0;
+
+    const play = () => {
+      if (music.paused) void music.play().catch(() => { /* Ждём первого действия игрока. */ });
+    };
+    const inputs = ['mousedown', 'touchend', 'keydown'];
+    const removeInputs = () => inputs.forEach(event => document.removeEventListener(event, play, true));
+    music.onplaying = () => {
+      music.onplaying = null;
+      removeInputs();
+      this.fadeMusic(GARAGE_MUSIC.volume, GARAGE_MUSIC.fadeInMs);
+    };
+    inputs.forEach(event => document.addEventListener(event, play, true));
+    if (!this.sound.locked) play();
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      removeInputs();
+      music.onplaying = null;
+      this.fadeMusic(0, GARAGE_MUSIC.fadeOutMs);
+    });
+  }
+
+  private fadeMusic(target: number, duration: number): void {
+    const music = this.music!;
+    const gain = this.musicGain?.gain;
+    const from = gain?.value ?? music.volume;
+    const start = performance.now();
+    cancelAnimationFrame(this.musicFrame);
+    const step = () => {
+      const progress = Math.min(1, (performance.now() - start) / duration);
+      const volume = from + (target - from) * progress;
+      if (gain) gain.value = volume;
+      else music.volume = volume;
+      if (progress < 1) this.musicFrame = requestAnimationFrame(step);
+      else if (target === 0) music.pause();
+    };
+    step();
+  }
+
   create(data: { tripStartMoney?: number } = {}): void {
+    this.startMusic();
     this.cameras.main.setOrigin(0, 0).setZoom(GAME_RENDER_SCALE);
     this.viewedCar = playerProgress.selectedCar;
     this.repairDialog = null;
