@@ -1,5 +1,13 @@
 import Phaser from 'phaser';
 import garageUrl from '../assets/garage-background.png';
+import hoverUrl from '../assets/audio/menu/ui-hover.wav';
+import clickUrl from '../assets/audio/menu/ui-click.wav';
+import carSelectUrl from '../assets/audio/menu/ui-car-select.wav';
+import purchaseUrl from '../assets/audio/menu/ui-purchase.wav';
+import upgradeUrl from '../assets/audio/menu/ui-upgrade.wav';
+import nitroUrl from '../assets/audio/menu/ui-nitro.wav';
+import repairUrl from '../assets/audio/menu/ui-repair.wav';
+import deniedUrl from '../assets/audio/menu/ui-denied.wav';
 import { preloadCars, createCarSprite, getCarSize } from './carSprites';
 import { PLAYER_CARS, SHOP_CAR_IDS, type PlayerCarId } from './balance/playerCarBalance';
 import { playerProgress, buyNitro, hasNitro, buyUpgrade, upgradeLevel, upgradeFactor, repairPrice, UPGRADES, upgradePrice, MAX_UPGRADE_LEVEL, type Upgrade, selectOwnedCar, buyShopCar, repairCar, type TransmissionMode } from './playerProgress';
@@ -14,6 +22,9 @@ const CAR_LIST = { x: 48, y: 174, width: 218, height: 462, cardHeight: 135, gap:
 const COLOR = { panel: 0x08121c, border: 0x283e4e, button: 0x152534, accent: 0xff9959, yellow: 0xffd275 };
 const TEXT = { white: '#eef4fb', muted: '#96a9bb', teal: '#59dbcb', yellow: '#ffd275' };
 const BALANCE_ANIMATION_MS = 1200;
+const HOVER_INTERVAL_MS = 80;
+type MenuSound = 'ui-hover' | 'ui-click' | 'ui-car-select' | 'ui-purchase' | 'ui-upgrade'
+  | 'ui-nitro' | 'ui-repair' | 'ui-denied';
 
 export class MenuScene extends Phaser.Scene {
   private get garageCars(): PlayerCarId[] {
@@ -33,13 +44,30 @@ export class MenuScene extends Phaser.Scene {
   private scrollThumb?: Phaser.GameObjects.Graphics;
   private scrollThumbHeight = 0;
   private balanceTween?: Phaser.Tweens.Tween;
+  private nextHoverAt = 0;
   constructor() {
     super('MenuScene');
   }
 
   preload(): void {
     if (!this.textures.exists('garage')) this.load.image('garage', garageUrl);
+    const sounds: Record<MenuSound, string> = {
+      'ui-hover': hoverUrl, 'ui-click': clickUrl, 'ui-car-select': carSelectUrl,
+      'ui-purchase': purchaseUrl, 'ui-upgrade': upgradeUrl, 'ui-nitro': nitroUrl,
+      'ui-repair': repairUrl, 'ui-denied': deniedUrl,
+    };
+    for (const [key, url] of Object.entries(sounds)) {
+      if (!this.cache.audio.exists(key)) this.load.audio(key, url);
+    }
     preloadCars(this, CAR_IDS);
+  }
+
+  private playMenuSound(key: MenuSound): void {
+    const now = performance.now();
+    if (key === 'ui-hover' && (now < this.nextHoverAt || this.sound.locked)) return;
+    // После перерисовки гаража под курсором может оказаться новая кнопка.
+    this.nextHoverAt = now + HOVER_INTERVAL_MS;
+    if (this.cache?.audio.exists(key)) this.sound.play(key);
   }
 
   create(data: { tripStartMoney?: number } = {}): void {
@@ -78,16 +106,27 @@ export class MenuScene extends Phaser.Scene {
 
   private button(
     x: number, y: number, width: number, height: number, label: string,
-    action: () => void, enabled = true, fill = COLOR.button,
+    action: () => void, enabled = true, fill = COLOR.button, sound: MenuSound = 'ui-click', price = 0,
   ): void {
+    const affordable = playerProgress.money >= price;
+    const alpha = enabled && affordable ? 1 : 0.45;
     const body = this.roundedBox(x, y, width, height, fill, fill === COLOR.button ? COLOR.border : fill)
-      .setAlpha(enabled ? 1 : 0.45);
+      .setAlpha(alpha);
     this.text(x + width / 2, y + height / 2, label, 15,
-      fill === COLOR.button ? TEXT.white : '#151b22').setOrigin(0.5).setAlpha(enabled ? 1 : 0.6);
+      fill === COLOR.button ? TEXT.white : '#151b22').setOrigin(0.5).setAlpha(enabled && affordable ? 1 : 0.6);
     if (enabled) body.setInteractive({ hitArea: new Phaser.Geom.Rectangle(0, 0, width, height),
       hitAreaCallback: Phaser.Geom.Rectangle.Contains, useHandCursor: true })
-      .on('pointerover', () => body.setAlpha(0.8))
-      .on('pointerout', () => body.setAlpha(1)).on('pointerdown', action);
+      .on('pointerover', (pointer: Phaser.Input.Pointer) => {
+        if (!affordable) return;
+        body.setAlpha(0.8);
+        if (!pointer.wasTouch) this.playMenuSound('ui-hover');
+      })
+      .on('pointerout', () => body.setAlpha(alpha))
+      .on('pointerdown', () => {
+        if (playerProgress.money < price) return this.playMenuSound('ui-denied');
+        this.playMenuSound(sound);
+        action();
+      });
   }
 
   private car(id: PlayerCarId, x: number, y: number, width: number, height: number): void {
@@ -142,13 +181,13 @@ export class MenuScene extends Phaser.Scene {
       : condition === 'broken' ? 'СЛОМАНА' : damaged ? 'ПОВРЕЖДЕНА' : 'ИСПРАВНА';
     this.text(319, 205, `● ${status}`, 13, damaged ? TEXT.yellow : condition ? TEXT.teal : TEXT.muted);
     this.button(740, 198, 126, 34, 'РЕМОНТ', () => this.openRepairDialog(), damaged,
-      damaged ? COLOR.yellow : COLOR.button);
+      damaged ? COLOR.yellow : COLOR.button, damaged && playerProgress.money < repairPrice(id) ? 'ui-denied' : 'ui-click');
     this.car(id, CAR_BAY.x, CAR_BAY.y, CAR_BAY.width, CAR_BAY.height);
     if (condition && playerProgress.ownedCars[NITRO.factoryCar]) {
       const installed = hasNitro(id);
       this.button(433, 493, 308, 42, installed ? 'Нитро установлено' : `Установить нитро · $${NITRO.price}`, () => {
         if (buyNitro(id)) this.drawGarage();
-      }, !installed && playerProgress.money >= NITRO.price);
+      }, !installed, COLOR.button, 'ui-nitro', NITRO.price);
     }
     this.panel(308, 548, 558, 96);
     const maximum = condition === 'broken' ? 0 : car.maxKmh * upgradeFactor(id, 'speed');
@@ -171,7 +210,7 @@ export class MenuScene extends Phaser.Scene {
       const effect = price === undefined ? `Максимум · +${level * percent}%` : `+${level * percent}% → +${(level + 1) * percent}%   $${price}`;
       this.button(916, y + 28, 308, 38, effect, () => {
         if (buyUpgrade(id, kind)) this.drawGarage();
-      }, condition !== undefined && price !== undefined && playerProgress.money >= price);
+      }, condition !== undefined && price !== undefined, COLOR.button, 'ui-upgrade', price);
     });
     this.text(916, 473, 'КОРОБКА ПЕРЕДАЧ', 12, TEXT.muted);
     const transmissionModes = [['manual', 'Ручная'], ['automatic', 'Автомат']] as const;
@@ -190,7 +229,7 @@ export class MenuScene extends Phaser.Scene {
           const cardTop = this.garageCars.indexOf(starterId) * (CAR_LIST.cardHeight + CAR_LIST.gap);
           this.carScroll = Phaser.Math.Clamp(this.carScroll, Math.max(0, cardTop + CAR_LIST.cardHeight - CAR_LIST.height), cardTop);
           this.drawGarage();
-        }, playerProgress.money >= price, COLOR.accent);
+        }, true, COLOR.accent, 'ui-purchase', price);
     } else if (condition !== undefined) {
       this.button(916, 575, 308, 58, condition === 'broken' ? 'Нужен ремонт' : 'ИГРАТЬ →',
         () => this.startTrip(), condition !== 'broken', COLOR.accent);
@@ -208,10 +247,14 @@ export class MenuScene extends Phaser.Scene {
       selected ? 0x132d39 : COLOR.panel, selected ? 0x59dbcb : COLOR.border)
       .setInteractive({ hitArea: new Phaser.Geom.Rectangle(0, 0, CAR_LIST.width, CAR_LIST.cardHeight),
         hitAreaCallback: Phaser.Geom.Rectangle.Contains, useHandCursor: true })
+      .on('pointerover', (pointer: Phaser.Input.Pointer) => {
+        if (!pointer.wasTouch && !pointer.isDown) this.playMenuSound('ui-hover');
+      })
       .on('pointerup', (pointer: Phaser.Input.Pointer) => {
         if (pointer.getDistance() > 12 * GAME_RENDER_SCALE) return;
         const point = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
         if (point.y < CAR_LIST.y || point.y > CAR_LIST.y + CAR_LIST.height) return;
+        if (this.viewedCar !== id) this.playMenuSound('ui-car-select');
         this.viewedCar = id;
         selectOwnedCar(id);
         this.drawGarage();
@@ -279,9 +322,16 @@ export class MenuScene extends Phaser.Scene {
         <button type="button">Отменить</button>
       </div>`;
     dialog.querySelectorAll('button').forEach((button, index) => {
+      button.addEventListener('pointerenter', event => {
+        if (!button.disabled && event.pointerType === 'mouse') this.playMenuSound('ui-hover');
+      });
       button.addEventListener('click', () => {
         if (this.repairDialog !== dialog) return;
-        if (index === 0 && repairCar(id)) selectOwnedCar(id);
+        if (index === 0) {
+          const repaired = repairCar(id);
+          if (repaired) selectOwnedCar(id);
+          this.playMenuSound(repaired ? 'ui-repair' : 'ui-denied');
+        } else this.playMenuSound('ui-click');
         this.closeRepairDialog();
         this.drawGarage();
       });
