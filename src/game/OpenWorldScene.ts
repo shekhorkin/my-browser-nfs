@@ -7,9 +7,9 @@ import { HintCard } from './HintCard';
 import { Brakes } from './Brakes';
 import { TrafficCar, type TrafficPlayerState } from './TrafficCar';
 import { LaneChange } from './LaneChange';
-import { BOSS_NITRO, BOSS_APPROACH, BOSS_ENCOUNTERS, BOSS_RACE, type BossEncounter } from './balance/bossEncounters';
+import { BOSS_APPROACH, BOSS_ENCOUNTERS, BOSS_RACE, type BossEncounter } from './balance/bossEncounters';
 import { getMissionCoinPickupTime } from './missionCoinPickup';
-import { claimFireHint, playerProgress } from './playerProgress';
+import { claimFireHint, hasNitro, playerProgress } from './playerProgress';
 import { PLAYER_CARS } from './balance/playerCarBalance';
 import { OpenWorldRace, getCarFrontX, isRaceAlignmentReady } from './OpenWorldRace';
 import { getRearEndPositionLimit, getRearEndImpact, getRearEndCorners, getSideContact,
@@ -19,7 +19,7 @@ import {
   GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE,
   LANE_SPACING, ROAD_ASPHALT_TOP, ROAD_ASPHALT_BOTTOM, REAR_END_IMPACT, SIDE_IMPACT, COLLISION_DAMAGE,
   ROAD_LANE_COUNT, OPEN_WORLD_MOVEMENT_SCALE, WORKSHOP_MOVEMENT_SCALE, OPEN_WORLD_ROAD_BUFFER_TILES, WORKSHOP_DEPARTURE, WORKSHOP_CAMERA,
-  MISSION_COINS, SLIPSTREAM, CHALLENGES, TIME_ATTACK_INTRO, MISSION_FINISH_LINE, SPEED_BUFF, REPAIR_BUFF, SLOW_MOTION, CASH_COINS,
+  MISSION_COINS, SLIPSTREAM, CHALLENGES, TIME_ATTACK_INTRO, MISSION_FINISH_LINE, SPEED_BUFF, NITRO, REPAIR_BUFF, SLOW_MOTION, CASH_COINS,
   OPEN_WORLD_DOUBLE_LANE_CHANGE_HOLD_SECONDS,
   OPEN_WORLD_LAUNCH_TUTORIAL, OPEN_WORLD_LANE_TUTORIAL, OPEN_WORLD_CHALLENGE_TUTORIAL,
   OPEN_WORLD_RACE_CHALLENGE_DISTANCE, OPEN_WORLD_RACE_CHALLENGE_SECONDS, OPEN_WORLD_RACE_REWARD_DOLLARS,
@@ -68,7 +68,7 @@ const wakeDots = Array.from({ length: WAKE_DUST.count }, (_, i) => ({
   size: 1 + i % 3,
 }));
 
-const FIRE_HINT_TRANSITION_SECONDS = 0.5;
+const HINT_TRANSITION_SECONDS = 0.5;
 const SHOT_COIN_UNLOCK_CAR = 'boss-6';
 const BOSS_FIRE = { car: 'boss-7', damage: 30, interval: 6, chance: 0.5, warning: 1, shakeRatio: 0.5 } as const;
 const SHOT_HIT = { speedLossRatio: 0.1, seconds: 0.18, amplitude: 1 };
@@ -284,7 +284,7 @@ export class OpenWorldScene extends Phaser.Scene {
     const challenge = !!this.bossApproach && this.bossApproach.besideSeconds >= BOSS_APPROACH.previewSeconds;
     controls.layout(driving, challenge, playerProgress.transmissionMode === 'manual',
       this.canUseSlowMotion ? this.slowMotionRemaining : 0,
-      driving && !this.timeAttackIntro && !this.speedBuffRemaining ? this.nitroCharges : 0,
+      driving && !this.timeAttackIntro && !this.player.remainingNitroSeconds ? this.nitroCharges : 0,
       driving && this.hasManualFire ? this.manualCharges : null);
   }
 
@@ -308,7 +308,7 @@ export class OpenWorldScene extends Phaser.Scene {
     this.slowMotionActive = false;
     this.slowMotionRemaining = SLOW_MOTION.capacitySeconds;
     this.manualCharges = playerProgress.selectedCar === BOSS_FIRE.car ? SHOT.capacity : 0;
-    this.nitroCharges = playerProgress.selectedCar === 'boss-5' ? BOSS_NITRO.charges : 0;
+    this.nitroCharges = hasNitro(playerProgress.selectedCar) ? NITRO.charges : 0;
     this.tripStartMoney = playerProgress.money;
     this.clearMissionCoins();
     this.hintsPinned = this.hintsHovered = false;
@@ -467,7 +467,7 @@ export class OpenWorldScene extends Phaser.Scene {
     const transmissionHint = playerProgress.transmissionMode === 'automatic'
       ? 'Автоматическая коробка   R Заново' : 'A Передача выше   Z Передача ниже   R Заново';
     this.controlsHint = new HintCard(this, width - 20, 70,
-      `↑ Газ   ↓ Тормоз   ← → Перестроение\n${transmissionHint}\nG Гараж   P Пауза   Esc Меню${this.nitroCharges ? '\nN — нитро (2 заряда за поездку)' : ''}`, 16, 480, 'right')
+      `↑ Газ   ↓ Тормоз   ← → Перестроение\n${transmissionHint}\nG Гараж   P Пауза   Esc Меню${this.nitroCharges ? '\nN — нитро (+1 заряд за км)' : ''}`, 16, 480, 'right')
       .onHover(hovered => { this.hintsHovered = hovered; });
     const hintButtonSize = 40;
     const bossTimerWidth = 218;
@@ -661,11 +661,9 @@ export class OpenWorldScene extends Phaser.Scene {
 
     if (nitroPressed && this.nitroCharges > 0 && this.workshopDeparture === 'driving'
       && this.tripStartElapsed === null && !this.player.isEngineBroken && !this.isBossCinematicActive
-      && !this.timeAttackIntro && this.speedBuffRemaining === 0) {
-      this.player.setSpeedBuff(true);
-      this.speedBuffRemaining = BOSS_NITRO.seconds;
+      && !this.timeAttackIntro && !this.player.remainingNitroSeconds) {
+      this.player.activateNitro();
       this.nitroCharges--;
-      this.player.flashNitroExhaust();
     }
 
     if (markerLightsPressed && this.workshopDeparture === 'driving' && this.challengeTutorial
@@ -687,14 +685,17 @@ export class OpenWorldScene extends Phaser.Scene {
         this.bossExit?.remaining ?? remaining,
         this.timeAttackIntro ? TIME_ATTACK_INTRO.durationSeconds - this.timeAttackIntro.elapsed : remaining,
         !this.isBossCinematicActive && bossBuff > 0 ? bossBuff : remaining,
-        !this.timeAttackIntro && !this.isBossCinematicActive && this.speedBuffRemaining > 0
-          ? this.speedBuffRemaining : remaining);
+        !this.timeAttackIntro && !this.isBossCinematicActive ? this.nextBoostExpiry : remaining);
       this.updateWorld(seconds, nextShiftUp, nextShiftDown);
       remaining -= seconds;
       nextShiftUp = nextShiftDown = false;
     } while (remaining > 0 && !this.missionResult && !this.wagerOverlay && this.crushPauseSeconds === 0);
     this.updateView(delta / 1000);
     this.sendBrokenCarToGarage();
+  }
+
+  private get nextBoostExpiry(): number {
+    return Math.min(this.player.remainingNitroSeconds || Infinity, this.speedBuffRemaining || Infinity);
   }
 
   private updateWorld(seconds: number, shiftUp: boolean, shiftDown: boolean): void {
@@ -931,7 +932,10 @@ export class OpenWorldScene extends Phaser.Scene {
       if (car.secondsOnPlayer > COLLISION_DAMAGE.escapeSeconds + 1e-9) this.player.breakEngine();
     }
     if (buffWasActive && (!bossCinematicWasActive || this.player.isEngineBroken)) this.updateSpeedBuff(seconds);
-    if (!bossCinematicWasActive) racingBoss?.advanceBossBuff(seconds);
+    if (!bossCinematicWasActive) {
+      this.player.advanceNitro(seconds);
+      racingBoss?.advanceBossBuff(seconds);
+    }
     this.tripSeconds += seconds;
     // Учитываем продвижение после ограничения столкновением; масштаб движения не ускоряет одометр.
     const previousKilometer = Math.floor(this.tripDistanceMeters / SLOW_MOTION.refillMeters);
@@ -944,6 +948,9 @@ export class OpenWorldScene extends Phaser.Scene {
       playerProgress.bossMetersLeft = Math.max(0, this.bossTargetMeters - this.tripDistanceMeters);
     }
     const kilometers = Math.floor(this.tripDistanceMeters / SLOW_MOTION.refillMeters) - previousKilometer;
+    if (kilometers > 0 && hasNitro(playerProgress.selectedCar)) {
+      this.nitroCharges = Math.min(NITRO.charges, this.nitroCharges + kilometers);
+    }
     if (!this.ramming && playerProgress.selectedCar === BOSS_FIRE.car && kilometers > 0) {
       this.manualCharges = Math.min(SHOT.capacity, this.manualCharges + kilometers);
     }
@@ -970,7 +977,7 @@ export class OpenWorldScene extends Phaser.Scene {
       return false;
     });
     if (this.player.isEngineBroken) this.race?.forfeit();
-    if (!this.missionResult?.panel.isFireHint) {
+    if (!this.missionResult?.panel.isHint) {
       this.race?.update(this.getPlayerTrafficState(), this.traffic, this.cameras.main.scrollX, this.viewWidth,
         this.bossExit ? frameSeconds : seconds);
     }
@@ -1316,9 +1323,13 @@ export class OpenWorldScene extends Phaser.Scene {
     const worldSeconds = worldTime(elapsed) - worldTime(intro.elapsed);
     intro.elapsed = elapsed;
     this.cameraZoom = intro.baseZoom;
-    const firstStep = this.speedBuffRemaining > 0 ? Math.min(worldSeconds, this.speedBuffRemaining) : worldSeconds;
-    this.stepWorld(firstStep, shiftUp, shiftDown);
-    if (firstStep < worldSeconds) this.stepWorld(worldSeconds - firstStep, false, false);
+    let remaining = worldSeconds;
+    do {
+      const step = Math.min(remaining, this.nextBoostExpiry);
+      this.stepWorld(step, shiftUp, shiftDown);
+      remaining -= step;
+      shiftUp = shiftDown = false;
+    } while (remaining > 0);
     intro.baseZoom = this.cameraZoom;
 
     const finished = elapsed === durationSeconds;
@@ -1612,7 +1623,7 @@ export class OpenWorldScene extends Phaser.Scene {
           this.scene.start('MenuScene', { tripStartMoney: this.tripStartMoney });
           return;
         }
-        if (!panel.isFireHint && this.bossRace) {
+        if (!panel.isHint && this.bossRace) {
           this.bossRace = null;
           this.race = null;
         }
@@ -1621,7 +1632,7 @@ export class OpenWorldScene extends Phaser.Scene {
       return;
     }
 
-    const duration = panel.isFireHint ? FIRE_HINT_TRANSITION_SECONDS : CHALLENGES.transitionSeconds;
+    const duration = panel.isHint ? HINT_TRANSITION_SECONDS : CHALLENGES.transitionSeconds;
     const direction = phase === 'slowing' ? 1 : -1;
     const next = progress + direction * seconds / duration;
     const t = next < 1e-9 ? 0 : next > 1 - 1e-9 ? 1 : next;
@@ -2856,6 +2867,10 @@ export class OpenWorldScene extends Phaser.Scene {
       if (elapsed >= settings.startPunchSeconds + settings.returnSeconds) {
         this.tripStartElapsed = null;
         this.cameraZoom = this.cameraZoomTarget = OPEN_WORLD_CAMERA_ZOOM.base;
+        if (hasNitro(playerProgress.selectedCar) && !playerProgress.nitroHintSeen && !this.player.isEngineBroken) {
+          playerProgress.nitroHintSeen = true;
+          this.showResult(new MissionResult(this, { kind: 'nitroHint' }, false, !!this.mobile));
+        }
       }
     } else {
       this.departureCameraStrength = 0;
@@ -3088,17 +3103,27 @@ export class OpenWorldScene extends Phaser.Scene {
     if (showSlowMotion) {
       this.slowMotionText?.setText(`T · ${this.isSlowingTime ? 'Замедлено' : 'Замедление'} · ${this.slowMotionRemaining.toFixed(1).replace('.', ',')} с`);
     }
-    const showNitro = playerProgress.selectedCar === 'boss-5' && this.workshopDeparture === 'driving';
+    const showNitro = hasNitro(playerProgress.selectedCar) && this.workshopDeparture === 'driving';
     const showFire = this.hasManualFire && this.workshopDeparture === 'driving';
     this.ammoPanel?.setVisible(showFire);
     if (showFire) this.ammoText?.setText(`${this.mobile ? 'Огонь' : 'B'} · ${this.manualCharges}/${SHOT.capacity}`);
-    this.speedBuffPanel?.setVisible(this.speedBuffRemaining > 0 || (!this.mobile && showNitro));
-    if (this.speedBuffRemaining > 0) {
+    const nitro = this.player.remainingNitroSeconds;
+    const boost = this.speedBuffRemaining;
+    const timer = (time: number) => time.toFixed(1).replace('.', ',') + ' с';
+    this.speedBuffPanel?.setVisible(boost > 0 || showNitro);
+    if (showNitro) {
+      const label = this.mobile ? 'Нитро' : 'N · Нитро';
+      const charges = `${this.nitroCharges}/${NITRO.charges}`;
+      if (boost) {
+        this.speedBuffTitle?.setText(`БУСТ +${SPEED_BUFF.maxSpeedBonusKmh} · ${timer(boost)}`);
+        this.speedBuffText?.setText(`Нитро · ${nitro ? timer(nitro) : charges}`);
+      } else {
+        this.speedBuffTitle?.setText(`${label} · ${nitro ? charges : '+1 за км'}`);
+        this.speedBuffText?.setText(nitro ? timer(nitro) : charges);
+      }
+    } else if (boost) {
       this.speedBuffTitle?.setText(`БУСТ +${SPEED_BUFF.maxSpeedBonusKmh} км/ч`);
-      this.speedBuffText?.setText(`${this.speedBuffRemaining.toFixed(1).replace('.', ',')} с`);
-    } else if (showNitro) {
-      this.speedBuffTitle?.setText('N — НИТРО');
-      this.speedBuffText?.setText(`${this.nitroCharges} / ${BOSS_NITRO.charges}`);
+      this.speedBuffText?.setText(timer(boost));
     }
     const badgeShift = this.updateCoinWarnings();
     this.missionDistancePanel?.setPosition(GAME_VIEW_WIDTH - 100 - badgeShift,

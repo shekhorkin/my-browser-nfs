@@ -74,6 +74,11 @@ export const CAR_MARKER_LIGHTS = {
   glowAlpha: 0.25,
 } as const;
 // Выхлоп игрока в открытом мире: время в секундах, обороты в об/мин, размеры в пикселях.
+export const NITRO = {
+  factoryCar: 'boss-5', price: 1000, charges: 2, seconds: 4,
+  speedBonusKmh: 20, accelerationMultiplier: 1.5,
+} as const;
+
 export const CAR_EXHAUST = {
   flashSeconds: 0.14,
   randomMinRpm: 6500,

@@ -2,7 +2,7 @@ import type { TrafficSprite } from '../carSprites';
 import type { PlayerCarId } from './playerCarBalance';
 
 export const BOSS_START_BOOST = { seconds: 7, accelerationMultiplier: 1.5, speedMultiplier: 1.15 } as const;
-export const BOSS_NITRO = { charges: 2, chance: 0.6, seconds: 2, triggerCarLengths: 2, resetCarLengths: 4 } as const;
+export const BOSS_NITRO = { chance: 0.6, triggerCarLengths: 2, resetCarLengths: 4 } as const;
 
 export type BossEncounter = { name: string; rewardDollars: number; nickname?: string; raceSeconds?: number; hasNitro?: boolean; speedRange: readonly [number, number]; accelerationMultiplier: number; skin: PlayerCarId; profile: TrafficSprite };
 

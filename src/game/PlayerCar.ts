@@ -11,7 +11,7 @@ import {
   ENGINE_PEAK_TORQUE, LAUNCH_EFFECT_SECONDS, LAUNCH_GOOD_MULTIPLIER,
   LAUNCH_LOW_MULTIPLIER, LAUNCH_WHEELSPIN_MULTIPLIER,
   SHIFT_GAUGE_GREEN_START, SHIFT_GAUGE_RED_START, CAR_MARKER_LIGHTS,
-  CAR_EXHAUST, ENGINE_IDLE_RPM, ENGINE_MAX_RPM, COLLISION_DAMAGE, HOOD_SMOKE,
+  NITRO, CAR_EXHAUST, ENGINE_IDLE_RPM, ENGINE_MAX_RPM, COLLISION_DAMAGE, HOOD_SMOKE,
   PIXELS_PER_METER, KMH_PER_MPS, SPEED_LIMIT_KMH, SPEED_BUFF, REPAIR_BUFF, SLIPSTREAM,
   TRAFFIC_SHIFT_UP_RATIO, TRAFFIC_SHIFT_DOWN_RATIO,
 } from './balance/gameBalance';
@@ -35,6 +35,7 @@ export class PlayerCar {
   private brakingMultiplier = 1;
   private accelerationMultiplier = 1;
   private speedMultiplier = 1;
+  private nitroSeconds = 0;
   private speedBuffActive = false;
   private draftSeconds = 0;
   private draftStrength = 0;
@@ -90,6 +91,7 @@ export class PlayerCar {
     this.setBoost();
     this.resetSlipstream();
     this.speedBuffActive = false;
+    this.nitroSeconds = 0;
     this.shiftRemaining = 0;
     this.launchRemaining = 0;
     if (this.markerLights) this.createMarkerLights();
@@ -131,6 +133,7 @@ export class PlayerCar {
 
   private get speedBonus(): number {
     return ((this.speedBuffActive ? SPEED_BUFF.maxSpeedBonusKmh : 0)
+      + (this.nitroSeconds > 0 ? NITRO.speedBonusKmh : 0)
       + this.draftStrength * SLIPSTREAM.speedBonusKmh) / KMH_PER_MPS * PIXELS_PER_METER;
   }
 
@@ -208,6 +211,7 @@ export class PlayerCar {
     if (this.modelId !== undefined) playerProgress.health[this.modelId] = 0;
     this.engineBroken = true;
     this.speedBuffActive = false;
+    this.nitroSeconds = 0;
     if (this.modelId !== undefined) playerProgress.ownedCars[this.modelId] = 'broken';
     this.shiftRemaining = 0;
     this.launchRemaining = 0;
@@ -384,14 +388,34 @@ export class PlayerCar {
     return lights;
   }
 
-  flashNitroExhaust(): void {
-    this.fireExhaust(this.engine.maxRpm);
-    this.updateExhaust(0, false);
+  get remainingNitroSeconds(): number { return this.nitroSeconds; }
+
+  activateNitro(): void {
+    if (this.engineBroken || this.nitroSeconds > 0) return;
+    this.nitroSeconds = NITRO.seconds;
+    this.exhaustRemaining = 0;
+  }
+
+  advanceNitro(seconds: number): void {
+    this.nitroSeconds = Math.max(0, this.nitroSeconds - seconds);
   }
 
   updateExhaust(seconds: number, allowRandomShots = true): void {
     if (this.engineBroken) return;
     this.exhaustRemaining = Math.max(0, this.exhaustRemaining - seconds);
+    if (this.nitroSeconds > 0) {
+      const x = -this.body.displayWidth / 2;
+      const y = this.body.displayHeight * CAR_EXHAUST.offsetYRatio;
+      const length = CAR_EXHAUST.length * (4 + 0.45 * Math.sin(this.nitroSeconds * 47));
+      const width = CAR_EXHAUST.width * (1.6 + 0.2 * Math.sin(this.nitroSeconds * 33));
+      this.getExhaustFlame().clear().setPosition(this.body.x, this.body.y).setAngle(this.body.angle)
+        .setVisible(true).setAlpha(1)
+        .fillStyle(0x147aff, 0.34).fillEllipse(x - length * 0.45, y, length * 1.25, width * 1.6)
+        .fillStyle(0x238fff, 0.95).fillTriangle(x, y - width / 2, x, y + width / 2, x - length, y)
+        .fillStyle(0x65edff, 0.95).fillEllipse(x - length * 0.28, y, length * 0.63, width * 0.66)
+        .fillStyle(0xffffff, 1).fillEllipse(x - length * 0.12, y, length * 0.3, width * 0.4);
+      return;
+    }
     const randomSeconds = Math.max(0, seconds - this.exhaustCooldown);
     this.exhaustCooldown = Math.max(0, this.exhaustCooldown - seconds);
     // Вероятность зависит от прошедшего времени, а не от количества кадров.
@@ -467,20 +491,24 @@ export class PlayerCar {
     });
   }
 
-  private fireExhaust(rpm: number): void {
-    const config = CAR_EXHAUST;
+  private getExhaustFlame(): Phaser.GameObjects.Graphics {
     if (!this.exhaustFlame) {
       const flame = this.body.scene.add.graphics().setDepth(this.body.depth + 1);
       this.exhaustFlame = flame;
       this.body.once(Phaser.GameObjects.Events.DESTROY, () => flame.destroy());
     }
+    return this.exhaustFlame;
+  }
+
+  private fireExhaust(rpm: number): void {
+    const config = CAR_EXHAUST;
     const progress = Phaser.Math.Clamp((rpm - ENGINE_IDLE_RPM) / (ENGINE_MAX_RPM - ENGINE_IDLE_RPM), 0, 1);
     const strength = config.minStrength + (1 - config.minStrength) * progress;
     const length = config.length * strength;
     const width = config.width * strength;
     const x = -this.body.displayWidth / 2;
     const y = this.body.displayHeight * config.offsetYRatio;
-    const flame = this.exhaustFlame.clear();
+    const flame = this.getExhaustFlame().clear();
     // Полупрозрачные слои дают мягкое облачко с размытыми краями.
     for (let layer = config.softLayers; layer > 0; layer -= 1) {
       const size = layer / config.softLayers;
@@ -597,7 +625,9 @@ export class PlayerCar {
   }
 
   private getAcceleration(): number {
-    const draft = this.gear > NEUTRAL_GEAR ? 1 + this.draftStrength * SLIPSTREAM.accelerationBonus : 1;
+    const accelerationBonus = this.gear > NEUTRAL_GEAR
+      ? (1 + this.draftStrength * SLIPSTREAM.accelerationBonus) * (this.nitroSeconds > 0 ? NITRO.accelerationMultiplier : 1)
+      : 1;
     const launchFactor = (this.launchRemaining > 0 ? this.launchMultiplier : 1)
       * (this.speedBuffActive && this.gear > NEUTRAL_GEAR ? SPEED_BUFF.accelerationMultiplier : 1);
     const transmission = this.performance?.transmission;
@@ -606,11 +636,11 @@ export class PlayerCar {
       const kmh = this.speed / PIXELS_PER_METER * KMH_PER_MPS;
       const traction = gear.accelerationMps2 * this.engine.torque / this.engine.peakTorque * launchFactor
         * this.accelerationMultiplier * (this.performance?.accelerationMultiplier ?? 1);
-      return Math.max(0, traction - transmission.dragMps2At100Kmh * (kmh / 100) ** 2) * PIXELS_PER_METER * draft;
+      return Math.max(0, traction - transmission.dragMps2At100Kmh * (kmh / 100) ** 2) * PIXELS_PER_METER * accelerationBonus;
     }
     const gear = GEARS[this.gear];
     // acceleration задаёт усиление тяги коробкой в игровых единицах.
-    return gear.acceleration * this.engine.torque / ENGINE_PEAK_TORQUE * launchFactor * draft
+    return gear.acceleration * this.engine.torque / ENGINE_PEAK_TORQUE * launchFactor * accelerationBonus
       * this.accelerationMultiplier * (this.performance?.accelerationMultiplier ?? 1);
   }
 

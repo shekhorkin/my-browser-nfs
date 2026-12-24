@@ -9,7 +9,7 @@ import { getCarSize, type CarSprite, type TrafficSprite } from './carSprites';
 import { TRAFFIC_CAR_PROFILES, type CarPerformance } from './balance/trafficCarBalance';
 import {
   GAME_VIEW_HEIGHT,
-  ROAD_LANE_COUNT, CIVILIAN_TRAFFIC, CAR_EXHAUST,
+  ROAD_LANE_COUNT, CIVILIAN_TRAFFIC, NITRO, CAR_EXHAUST,
   PIXELS_PER_METER, KMH_PER_MPS, SPEED_LIMIT_KMH, OPEN_WORLD_MOVEMENT_SCALE, SPEED_BUFF, SLIPSTREAM,
   TRAFFIC_MIN_KMH, TRAFFIC_MAX_KMH, TRAFFIC_CRUISE_MIN_SECONDS, TRAFFIC_CRUISE_MAX_SECONDS,
   TRAFFIC_SPEED_TOLERANCE_KMH,
@@ -217,6 +217,7 @@ export class TrafficCar {
   get maximumRaceKmh(): number {
     if (this.bossRaceMaximumKmh !== null) {
       return Math.min(SPEED_LIMIT_KMH, this.bossRaceMaximumKmh + this.slipstream * SLIPSTREAM.speedBonusKmh
+        + (this.car.remainingNitroSeconds > 0 ? NITRO.speedBonusKmh : 0)
         + (this.bossBuffSeconds > 0 ? SPEED_BUFF.maxSpeedBonusKmh : 0));
     }
     return this.mode === 'race'
@@ -224,7 +225,8 @@ export class TrafficCar {
   }
 
   get remainingBossBuffSeconds(): number {
-    return this.bossBuffSeconds;
+    const nitro = this.car.remainingNitroSeconds;
+    return nitro && this.bossBuffSeconds ? Math.min(nitro, this.bossBuffSeconds) : nitro || this.bossBuffSeconds;
   }
 
   get slipstream(): number { return this.car.slipstream; }
@@ -236,24 +238,23 @@ export class TrafficCar {
   }
 
   updateNitro(player: TrafficPlayerState, seconds: number): void {
-    this.car.updateExhaust(seconds, false);
-    if (this.nitroUses >= BOSS_NITRO.charges) return;
+    if (this.nitroUses >= NITRO.charges) return;
     const boss = this.state;
     const gap = boss.x + boss.length / 2 - player.x - player.length / 2;
     if (gap >= boss.length * BOSS_NITRO.resetCarLengths) this.nitroArmed = true;
     this.chaseNitroTimer = Math.max(0, this.chaseNitroTimer - seconds);
     if (this.aggressiveBoss && gap < -boss.length * PURSUIT.nitroGapLengths) {
-      if (this.chaseNitroTimer > 0 || this.bossBuffSeconds > 0 || this.isBraking) return;
+      if (this.chaseNitroTimer > 0 || this.car.remainingNitroSeconds > 0 || this.isBraking) return;
       this.chaseNitroTimer = PURSUIT.nitroInterval;
     } else {
       if (!this.nitroArmed || gap > boss.length * BOSS_NITRO.triggerCarLengths) return;
       this.nitroArmed = false;
-      if (gap < 0 || player.speedX <= boss.speedX || this.bossBuffSeconds > 0) return;
+      if (gap < 0 || player.speedX <= boss.speedX || this.car.remainingNitroSeconds > 0) return;
     }
     if (Math.random() >= BOSS_NITRO.chance) return;
     this.nitroUses++;
-    this.collectBossBuff(BOSS_NITRO.seconds);
-    this.car.flashNitroExhaust();
+    this.car.activateNitro();
+    this.setPreparationSpeed(this.maximumRaceKmh);
   }
 
   collectBossBuff(duration: number = SPEED_BUFF.durationSeconds): void {
@@ -264,6 +265,11 @@ export class TrafficCar {
   }
 
   advanceBossBuff(seconds: number): void {
+    if (this.car.remainingNitroSeconds > 0) {
+      this.car.advanceNitro(seconds);
+      this.car.updateExhaust(seconds, false);
+      if (!this.car.remainingNitroSeconds) this.setPreparationSpeed(this.maximumRaceKmh);
+    }
     if (this.bossBuffSeconds === 0) return;
     this.bossBuffSeconds = Math.max(0, this.bossBuffSeconds - seconds);
     if (this.bossBuffSeconds === 0) {
@@ -405,6 +411,7 @@ export class TrafficCar {
     this.cutIn?.destroy();
     this.cutIn = undefined;
     this.mode = 'traffic';
+    this.car.advanceNitro(NITRO.seconds);
     this.car.updateExhaust(CAR_EXHAUST.flashSeconds, false);
     this.preparation = null;
     this.tutorialRaceMaximumKmh = null;

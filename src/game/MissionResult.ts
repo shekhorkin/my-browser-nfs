@@ -5,6 +5,7 @@ import { CHALLENGES, GAME_RENDER_SCALE, GAME_VIEW_HEIGHT, GAME_VIEW_WIDTH } from
 
 type Kind = keyof typeof CHALLENGES.stars;
 type Result =
+  | { kind: 'nitroHint' }
   | { kind: 'fireHint'; texture: string }
   | { kind: Kind; title: string; texture: string; score: number; reward: number }
   | { kind: 'boss'; boss: BossEncounter; outcome: 'win' | 'loss' | 'draw' };
@@ -26,14 +27,14 @@ export function missionStars(kind: Kind, score: number): number {
 
 export class MissionResult {
   readonly root: Phaser.GameObjects.Container;
-  readonly isFireHint: boolean;
+  readonly isHint: boolean;
   private elapsed = 0;
   private readonly draw: (time: number) => void;
 
   constructor(scene: Phaser.Scene, result: Result, broken: boolean, mobile: boolean) {
-    this.isFireHint = result.kind === 'fireHint';
-    const stars = result.kind === 'boss' || result.kind === 'fireHint' ? 0 : missionStars(result.kind, result.score);
-    const accent = result.kind === 'fireHint' ? ACCENT.shoot : result.kind === 'boss'
+    this.isHint = result.kind === 'fireHint' || result.kind === 'nitroHint';
+    const stars = result.kind === 'boss' || result.kind === 'fireHint' || result.kind === 'nitroHint' ? 0 : missionStars(result.kind, result.score);
+    const accent = result.kind === 'nitroHint' ? 0x54dcff : result.kind === 'fireHint' ? ACCENT.shoot : result.kind === 'boss'
       ? result.outcome === 'win' ? 0xffcb54 : result.outcome === 'draw' ? 0x54dcff : 0xff6577
       : stars ? ACCENT[result.kind] : 0xff6577;
     const color = '#' + accent.toString(16).padStart(6, '0');
@@ -57,12 +58,17 @@ export class MissionResult {
     };
     const prompt = label(224, (mobile ? 'Коснитесь экрана' : 'Нажмите любую клавишу')
       + (broken ? ', чтобы вернуться в гараж' : ', чтобы продолжить'), 20, '#d1def0');
-    if (result.kind === 'fireHint') {
-      card.add(scene.add.image(0, -171, result.texture).setDisplaySize(108, 108));
-      label(-77, 'ОГОНЬ', 42, color);
-      label(-8, mobile ? 'Нажми «Огонь», чтобы выстрелить' : 'Нажми B, чтобы выстрелить', 28);
-      label(52, 'Выстрел уничтожает машину трафика', 23, '#b9cae2');
-      label(83, 'и наносит урон боссу.', 23, '#b9cae2');
+    if (result.kind === 'fireHint' || result.kind === 'nitroHint') {
+      if (result.kind === 'nitroHint') {
+        label(-66, 'НИТРО', 42, color);
+        label(10, mobile ? 'Нажми «Нитро», чтобы ускориться' : 'Нажми N, чтобы включить нитро', 28);
+      } else {
+        card.add(scene.add.image(0, -171, result.texture).setDisplaySize(108, 108));
+        label(-77, 'ОГОНЬ', 42, color);
+        label(-8, mobile ? 'Нажми «Огонь», чтобы выстрелить' : 'Нажми B, чтобы выстрелить', 28);
+        label(52, 'Выстрел уничтожает машину трафика', 23, '#b9cae2');
+        label(83, 'и наносит урон боссу.', 23, '#b9cae2');
+      }
       prompt.setPosition(0, 184);
       this.elapsed = REVEAL_SECONDS;
       this.draw = time => prompt.setAlpha(0.8 + 0.2 * Math.cos((time - REVEAL_SECONDS) * 4));

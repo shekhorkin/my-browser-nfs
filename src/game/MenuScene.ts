@@ -2,9 +2,9 @@ import Phaser from 'phaser';
 import garageUrl from '../assets/garage-background.png';
 import { preloadCars, createCarSprite, getCarSize } from './carSprites';
 import { PLAYER_CARS, SHOP_CAR_IDS, type PlayerCarId } from './balance/playerCarBalance';
-import { playerProgress, buyUpgrade, upgradeLevel, upgradeFactor, repairPrice, UPGRADES, upgradePrice, MAX_UPGRADE_LEVEL, type Upgrade, selectOwnedCar, buyShopCar, repairCar, type TransmissionMode } from './playerProgress';
+import { playerProgress, buyNitro, hasNitro, buyUpgrade, upgradeLevel, upgradeFactor, repairPrice, UPGRADES, upgradePrice, MAX_UPGRADE_LEVEL, type Upgrade, selectOwnedCar, buyShopCar, repairCar, type TransmissionMode } from './playerProgress';
 import {
-  GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE,
+  GAME_VIEW_WIDTH, GAME_VIEW_HEIGHT, GAME_RENDER_SCALE, NITRO,
 } from './balance/gameBalance';
 
 const CAR_IDS = Object.keys(PLAYER_CARS) as PlayerCarId[];
@@ -144,6 +144,12 @@ export class MenuScene extends Phaser.Scene {
     this.button(740, 198, 126, 34, 'РЕМОНТ', () => this.openRepairDialog(), damaged,
       damaged ? COLOR.yellow : COLOR.button);
     this.car(id, CAR_BAY.x, CAR_BAY.y, CAR_BAY.width, CAR_BAY.height);
+    if (condition && playerProgress.ownedCars[NITRO.factoryCar]) {
+      const installed = hasNitro(id);
+      this.button(433, 493, 308, 42, installed ? 'Нитро установлено' : `Установить нитро · $${NITRO.price}`, () => {
+        if (buyNitro(id)) this.drawGarage();
+      }, !installed && playerProgress.money >= NITRO.price);
+    }
     this.panel(308, 548, 558, 96);
     const maximum = condition === 'broken' ? 0 : car.maxKmh * upgradeFactor(id, 'speed');
     const shift = car.shiftSeconds;

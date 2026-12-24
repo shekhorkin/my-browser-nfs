@@ -1,5 +1,5 @@
 import { PLAYER_CARS, SHOP_CAR_IDS, type PlayerCarId, type ShopCarId } from './balance/playerCarBalance';
-import { CAR_REPAIR_PRICE_DOLLARS } from './balance/gameBalance';
+import { NITRO, CAR_REPAIR_PRICE_DOLLARS } from './balance/gameBalance';
 
 export type CarCondition = 'healthy' | 'damaged' | 'broken';
 export type TransmissionMode = 'manual' | 'automatic';
@@ -28,6 +28,8 @@ interface PlayerProgress {
   money: number;
   tutorialRewardClaimed: boolean;
   fireHintSeen: boolean;
+  nitroHintSeen: boolean;
+  nitroInstalled: Partial<Record<PlayerCarId, boolean>>;
   bossMetersLeft?: number;
   hasFinishedBossRace: boolean;
   tutorialCompleted: boolean;
@@ -46,6 +48,8 @@ export const playerProgress: PlayerProgress = {
   money: 0,
   tutorialRewardClaimed: false,
   fireHintSeen: false,
+  nitroHintSeen: false,
+  nitroInstalled: {},
   tutorialCompleted: false,
   hasFinishedBossRace: false,
   recoveryCar: null,
@@ -54,6 +58,18 @@ export const playerProgress: PlayerProgress = {
   transmissionMode: 'manual',
   ownedCars: { 'starter-nissan': 'healthy' },
 };
+
+export function hasNitro(id: PlayerCarId): boolean {
+  return id === NITRO.factoryCar || !!playerProgress.nitroInstalled[id];
+}
+
+export function buyNitro(id: PlayerCarId): boolean {
+  const { ownedCars, money } = playerProgress;
+  if (!ownedCars[NITRO.factoryCar] || !ownedCars[id] || hasNitro(id) || money < NITRO.price) return false;
+  playerProgress.money -= NITRO.price;
+  playerProgress.nitroInstalled[id] = true;
+  return true;
+}
 
 export function claimFireHint(): boolean {
   if (playerProgress.fireHintSeen) return false;
