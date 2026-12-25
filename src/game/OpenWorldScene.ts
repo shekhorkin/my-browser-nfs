@@ -1,6 +1,7 @@
 import type { MobileControls } from './MobileControls';
 import Phaser from 'phaser';
 import { PlayerCar } from './PlayerCar';
+import { MovementAudio } from './MovementAudio';
 import { Dashboard } from './Dashboard';
 import { MissionResult } from './MissionResult';
 import { HintCard } from './HintCard';
@@ -259,6 +260,7 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   preload(): void {
+    MovementAudio.preload(this);
     preloadCars(this);
     if (!this.textures.exists('road')) this.load.image('road', roadUrl);
     if (!this.textures.exists('workshop-road')) this.load.image('workshop-road', workshopRoadUrl);
@@ -269,6 +271,7 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private mobile?: MobileControls;
+  private movementAudio?: MovementAudio;
 
   private held(direction: 'up' | 'down' | 'left' | 'right'): boolean {
     return !this.missionResult && (this.cursors[direction].isDown || !!this.mobile?.held(direction));
@@ -289,6 +292,14 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   create(): void {
+    if (this.sound) {
+      this.movementAudio = new MovementAudio(this);
+      this.events.on(Phaser.Scenes.Events.POST_UPDATE, this.updateMovementAudio, this);
+      this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+        this.events.off(Phaser.Scenes.Events.POST_UPDATE, this.updateMovementAudio, this);
+        this.movementAudio = undefined;
+      });
+    }
     const controls: MobileControls | undefined = this.registry?.get('controls');
     this.mobile = controls?.enabled ? controls : undefined;
     controls?.show('none');
@@ -694,6 +705,12 @@ export class OpenWorldScene extends Phaser.Scene {
     this.sendBrokenCarToGarage();
   }
 
+  private updateMovementAudio(_time: number, delta: number): void {
+    const paused = this.isPaused || !!this.wagerOverlay || this.missionResult?.phase === 'paused';
+    this.movementAudio?.update(delta / 1000, Math.abs(this.player.currentSpeed) / PIXELS_PER_METER * KMH_PER_MPS,
+      paused, this.workshopDeparture === 'exiting', this.player, this.held('up'));
+  }
+
   private get nextBoostExpiry(): number {
     return Math.min(this.player.remainingNitroSeconds || Infinity, this.speedBuffRemaining || Infinity);
   }
@@ -750,6 +767,7 @@ export class OpenWorldScene extends Phaser.Scene {
   }
 
   private stepWorld(seconds: number, shiftUp: boolean, shiftDown: boolean, frameSeconds = seconds): void {
+    if (this.movementAudio) this.movementAudio.worldSeconds += seconds;
     if (this.workshopDeparture !== 'driving') {
       seconds = this.updateWorkshopDeparture(seconds);
       if (seconds <= 0) return;
@@ -1849,7 +1867,9 @@ export class OpenWorldScene extends Phaser.Scene {
     this.workshopVelocity = { x: Math.cos(nextMotion) * speed, y: Math.sin(nextMotion) * speed };
     body.x += this.workshopVelocity.x * seconds;
     body.y += this.workshopVelocity.y * seconds;
-    this.updateDriftSmoke(seconds, Math.abs(Math.sin(nextHeading - nextMotion)));
+    const slip = Math.abs(Math.sin(nextHeading - nextMotion));
+    if (this.movementAudio) this.movementAudio.drift = slip;
+    this.updateDriftSmoke(seconds, slip);
     if (!this.departureShakeTriggered && body.angle < -WORKSHOP_CAMERA.counterHeadingDegrees && this.workshopVelocity.y > 0) {
       this.departureShakeTriggered = true;
       this.cameras.main.shake(WORKSHOP_CAMERA.shakeSeconds * 1000, WORKSHOP_CAMERA.shakeIntensity);
