@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import type { MovementAudio } from './MovementAudio';
 import { createCarSprite } from './carSprites';
 import type { BossEncounter } from './balance/bossEncounters';
 import { CHALLENGES, GAME_RENDER_SCALE, GAME_VIEW_HEIGHT, GAME_VIEW_WIDTH } from './balance/gameBalance';
@@ -11,6 +12,9 @@ type Result =
   | { kind: 'boss'; boss: BossEncounter; outcome: 'win' | 'loss' | 'draw' };
 
 const REVEAL_SECONDS = 1.9;
+const STAR_START = 0.7;
+const STAR_INTERVAL = 0.2;
+const PAYOUT_START = 1.3;
 const ACCENT = { sprint: 0xffcb54, ram: 0x54dcff, shoot: 0xc98aff };
 const clamp = (n: number) => Math.max(0, Math.min(1, n));
 
@@ -29,11 +33,17 @@ export class MissionResult {
   readonly root: Phaser.GameObjects.Container;
   readonly isHint: boolean;
   private elapsed = 0;
+  private readonly earnedStars: number;
+  private readonly outcome?: 'win' | 'loss' | 'draw';
+  private readonly hasReward: boolean;
   private readonly draw: (time: number) => void;
 
   constructor(scene: Phaser.Scene, result: Result, broken: boolean, mobile: boolean) {
     this.isHint = result.kind === 'fireHint' || result.kind === 'nitroHint';
     const stars = result.kind === 'boss' || result.kind === 'fireHint' || result.kind === 'nitroHint' ? 0 : missionStars(result.kind, result.score);
+    this.earnedStars = stars;
+    this.outcome = result.kind === 'boss' ? result.outcome : stars ? 'win' : 'loss';
+    this.hasReward = result.kind === 'boss' ? result.outcome === 'win' : 'reward' in result && result.reward > 0;
     const accent = result.kind === 'nitroHint' ? 0x54dcff : result.kind === 'fireHint' ? ACCENT.shoot : result.kind === 'boss'
       ? result.outcome === 'win' ? 0xffcb54 : result.outcome === 'draw' ? 0x54dcff : 0xff6577
       : stars ? ACCENT[result.kind] : 0xff6577;
@@ -106,7 +116,7 @@ export class MissionResult {
         glow.setAlpha(t);
         message.setAlpha(clamp((time - 1.3) / 0.3));
         if (bonus) {
-          const count = clamp((time - 1.3) / (REVEAL_SECONDS - 1.3));
+          const count = clamp((time - PAYOUT_START) / (REVEAL_SECONDS - PAYOUT_START));
           bonus.setAlpha(message.alpha).setText('+$' + Math.round(result.boss.rewardDollars * count));
         }
         damage?.setAlpha(message.alpha);
@@ -149,19 +159,27 @@ export class MissionResult {
       detail.setAlpha(metric.alpha);
       medals.forEach((medal, i) => {
         if (!medal) return;
-        const t = clamp((time - 0.7 - i * 0.2) / 0.2);
+        const t = clamp((time - STAR_START - i * STAR_INTERVAL) / STAR_INTERVAL);
         medal.fill.setAlpha(t).setScale(1 + 0.35 * Math.sin(Math.PI * t));
         medal.sparks.setScale(t).setAlpha(Math.sin(Math.PI * t));
       });
-      const count = clamp((time - 1.3) / (REVEAL_SECONDS - 1.3));
+      const count = clamp((time - PAYOUT_START) / (REVEAL_SECONDS - PAYOUT_START));
       money.setAlpha(clamp(count * 4)).setText('+$' + Math.round(reward * count));
     };
     this.draw(0);
   }
 
-  update(seconds: number): void {
+  update(seconds: number, audio?: MovementAudio): void {
+    const before = this.elapsed;
     this.elapsed += seconds;
     this.draw(this.elapsed);
+    if (!audio || this.isHint || before >= REVEAL_SECONDS || seconds <= 0) return;
+    if (before === 0 && this.outcome !== 'draw') audio.play(this.outcome === 'win' ? 'victory' : 'defeat');
+    for (let i = 0; i < this.earnedStars; i++) {
+      const at = STAR_START + i * STAR_INTERVAL;
+      if (before < at && this.elapsed >= at) audio.play('star', 1 + i * 0.12);
+    }
+    if (this.hasReward && before < PAYOUT_START && this.elapsed >= PAYOUT_START) audio.play('payout');
   }
 
   confirm(): boolean {

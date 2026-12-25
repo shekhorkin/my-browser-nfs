@@ -378,6 +378,7 @@ export class OpenWorldScene extends Phaser.Scene {
     this.player = new PlayerCar(
       this, width / 2, height / 2, new Brakes(), OPEN_WORLD_MOVEMENT_SCALE
     );
+    this.player.onProtectionChange = effect => this.movementAudio?.play(effect);
     playerProgress.freeDriveHintPending = false;
     this.laneChange = new LaneChange(this.player, height, 0);
     const roadTop = (height - LANE_SPACING * ROAD_LANE_COUNT) / 2;
@@ -709,6 +710,12 @@ export class OpenWorldScene extends Phaser.Scene {
     const paused = this.isPaused || !!this.wagerOverlay || this.missionResult?.phase === 'paused';
     this.movementAudio?.update(delta / 1000, Math.abs(this.player.currentSpeed) / PIXELS_PER_METER * KMH_PER_MPS,
       paused, this.workshopDeparture === 'exiting', this.player, this.held('up'));
+    if (!paused) {
+      const intro = this.timeAttackIntro;
+      this.movementAudio?.setSlowed(this.isSlowingTime || (this.bossApproach?.besideSeconds ?? 0) > 0
+        || (!!intro && intro.elapsed < TIME_ATTACK_INTRO.durationSeconds / 2)
+        || this.missionResult?.phase === 'slowing');
+    }
   }
 
   private get nextBoostExpiry(): number {
@@ -838,6 +845,7 @@ export class OpenWorldScene extends Phaser.Scene {
     } else {
       this.laneChange.update(seconds, gas, brake, shiftUp, shiftDown);
     }
+    this.movementAudio?.setBraking(brake && !gas && !this.bossApproach, shiftKmh);
     if (this.player.currentGear !== previousGear) this.startCameraShift(shiftKmh);
     this.updateCamera(bossCinematicWasActive ? frameSeconds : seconds);
     const preparing = this.race?.isPreparing ?? false;
@@ -861,6 +869,9 @@ export class OpenWorldScene extends Phaser.Scene {
       const previousBody = car.body;
       // Позиции берём в начале кадра; начатое перестроение сразу резервирует обе полосы.
       const selfIndex = index + 1; // Slot zero belongs to the player.
+      if (!car.airborne && !car.isStoppingAfterCrash && car !== this.bossApproach?.car) {
+        this.movementAudio?.trackPass(trafficPlayer, trafficStates[selfIndex]);
+      }
       if (seconds > 0 && car === this.bossApproach?.car) {
         const player = this.getPlayerTrafficState();
         const gap = getCarFrontX(trafficPlayer) - getCarFrontX(car.state);
@@ -896,7 +907,9 @@ export class OpenWorldScene extends Phaser.Scene {
     this.updateBossShots(seconds, trafficPlayer);
     const grounded = trafficBefore.filter(entry => !entry.car.airborne);
     for (const { car } of grounded) {
-      if (!this.missionResult && car.justLanded && !this.player.isEngineBroken && !areCarsSeparated(car.state, this.getPlayerTrafficState(), 0)) {
+      if (!car.justLanded) continue;
+      this.movementAudio?.play('wreckLanding');
+      if (!this.missionResult && !this.player.isEngineBroken && !areCarsSeparated(car.state, this.getPlayerTrafficState(), 0)) {
         car.secondsOnPlayer = 0;
         this.crushPauseSeconds = 0.1;
         this.cameras.main.shake(320, 0.012, true);
@@ -1159,6 +1172,7 @@ export class OpenWorldScene extends Phaser.Scene {
     car.setEncounterSpeed(player.speedX);
     this.traffic.push(car);
     this.bossApproach = { boss, car, besideSeconds: 0 };
+    this.movementAudio?.play('bossArrival');
     return true;
   }
 
@@ -1188,6 +1202,7 @@ export class OpenWorldScene extends Phaser.Scene {
       encounter.car.aggressiveBoss = encounter.boss.skin !== BOSS_ENCOUNTERS[0].skin;
       const bossMaximumKmh = Phaser.Math.Between(...encounter.boss.speedRange);
       this.race = new OpenWorldRace(encounter.car, [], bossMaximumKmh, encounter.boss.accelerationMultiplier, encounter.boss.raceSeconds);
+      this.movementAudio?.play('raceStart');
       this.isTutorialRace = false;
     }
   }
@@ -1201,6 +1216,7 @@ export class OpenWorldScene extends Phaser.Scene {
     this.cashCoins = this.cashCoins.filter(coin => {
       if (getMissionCoinPickupTime(playerBefore, playerAfter, coin, config.radius) !== null) {
         playerProgress.money += config.valueDollars;
+        this.movementAudio?.playCoin(this.time.now);
         return false;
       }
       return coin.x + config.radius >= cameraLeft;
@@ -1317,6 +1333,7 @@ export class OpenWorldScene extends Phaser.Scene {
 
   private beginTimeAttackIntro(kind: MissionKind): void {
     this.timeAttackIntro = { elapsed: 0, baseZoom: this.cameraZoom, kind };
+    this.movementAudio?.play('challengeStart');
     if (kind === 'ram') {
       this.manualCharges = Math.min(SHOT.capacity, this.manualCharges + this.manualShotsPending);
       this.manualShotsPending = 0;
@@ -1385,6 +1402,7 @@ export class OpenWorldScene extends Phaser.Scene {
   private emitShot(): void {
     const pose = this.getPlayerTrafficState();
     this.shots.push(this.createShotShape(getCarFrontX(pose), pose.y));
+    this.movementAudio?.play('shotFire');
   }
 
   private createShotShape(x: number, y: number): Phaser.GameObjects.Polygon {
@@ -1411,6 +1429,7 @@ export class OpenWorldScene extends Phaser.Scene {
         this.bossShotWarning?.destroy();
         this.bossShotWarning = undefined;
         this.bossShots.push(this.createShotShape(2 * pose.x - getCarFrontX(pose), pose.y).setAngle(180));
+        this.movementAudio?.play('shotFire');
         this.bossShotTimer += BOSS_FIRE.interval - BOSS_FIRE.warning;
       }
     } else if (this.bossShotTimer <= 0) {
@@ -1418,6 +1437,7 @@ export class OpenWorldScene extends Phaser.Scene {
         && player.occupiedLanes.some(lane => pose.occupiedLanes.includes(lane))
         && this.bossScreenSide(pose) === 0 && Math.random() < BOSS_FIRE.chance) {
         this.bossShotTimer = BOSS_FIRE.warning;
+        this.movementAudio?.play('bossWarning');
         this.bossShotWarning = this.createShotShape(pose.x, pose.y - pose.width / 2 - 14)
           .setScale(2).setAngle(180).setFillStyle(SHOT.color);
       } else {
@@ -1432,6 +1452,7 @@ export class OpenWorldScene extends Phaser.Scene {
       const hit = !areCarsSeparated(start, playerBefore, 0)
         || sweepContact(start, { ...start, x: shot.x }, playerBefore, player);
       if (hit && !this.player.isEngineBroken) {
+        this.movementAudio?.play('shotHit');
         this.player.applyCollisionDamage(BOSS_FIRE.damage);
         this.player.slowFromSideContact(this.player.currentSpeed * SHOT_HIT.speedLossRatio);
         this.startCollisionShake(this.player.body, {
@@ -1478,12 +1499,14 @@ export class OpenWorldScene extends Phaser.Scene {
       if (!first && shot.x < this.cameras.main.scrollX + this.viewWidth) continue;
       this.shots.splice(i, 1);
       if (first && first.occupiedLanes.length > 1) {
+        this.movementAudio?.play('shotHit');
         shot.x = start.x + (end.x - start.x) * hitTime;
         this.tweens.add({ targets: shot, x: shot.x - 18, y: shot.y - 20, angle: -40, alpha: 0,
           duration: 130, onComplete: () => shot.destroy() });
       } else {
         if (first && this.bossRace && this.race?.opponent === first) {
           if (this.race.phase === 'racing') {
+            this.movementAudio?.play('shotHit');
             first.slowFromSideContact(first.state.speedX / OPEN_WORLD_MOVEMENT_SCALE * SHOT_HIT.speedLossRatio);
             this.startCollisionShake(first.body, SHOT_HIT);
             this.race.damageOpponent(SHOT.damage);
@@ -1493,6 +1516,7 @@ export class OpenWorldScene extends Phaser.Scene {
             this.destructionMission.destroyed++;
           }
           first.launchWreck();
+          this.movementAudio?.play(first.airborne ? 'wreckExplosion' : 'shotHit');
         }
         shot.destroy();
       }
@@ -1529,6 +1553,7 @@ export class OpenWorldScene extends Phaser.Scene {
       if (playerTime !== null || bossTime !== null) {
         const bossFirst = bossBefore && bossTime !== null && (playerTime === null || bossTime < playerTime);
         if (repair === 'shot') {
+          if (this.manualCharges < SHOT.capacity) this.movementAudio?.play('ammoPickup');
           this.manualCharges = SHOT.capacity;
           coin.image.destroy();
           if (this.race?.phase === 'racing' && this.bossRace?.skin === SHOT_COIN_UNLOCK_CAR && claimFireHint()) {
@@ -1543,6 +1568,7 @@ export class OpenWorldScene extends Phaser.Scene {
           this.playCoinPickup(coin, `${this.bossRace?.name ?? 'Соперник'} подобрал буст`);
         } else {
           this.player.setSpeedBuff(true);
+          this.movementAudio?.play('greenBoost');
           this.speedBuffRemaining = SPEED_BUFF.durationSeconds;
           this.playCoinPickup(coin);
         }
@@ -1646,7 +1672,7 @@ export class OpenWorldScene extends Phaser.Scene {
           this.race = null;
         }
         result.phase = 'resuming';
-      } else panel.update(seconds);
+      } else panel.update(seconds, this.movementAudio);
       return;
     }
 
@@ -1794,6 +1820,7 @@ export class OpenWorldScene extends Phaser.Scene {
         return 0;
       }
       this.workshopDeparture = 'exiting';
+      this.movementAudio?.startMusic(this);
       this.player.setBoost(settings.accelerationMultiplier);
       this.player.startDriving(0);
       this.departureFollow = { x: this.cameras.main.scrollX, y: this.cameras.main.scrollY };
@@ -2163,7 +2190,7 @@ export class OpenWorldScene extends Phaser.Scene {
     }
     if (!first) return;
     if (!this.rearEndContacts.has(first.car.body)) {
-      const impact = this.applyImpactDamage(Math.abs(playerBefore.speedX - first.car.state.speedX));
+      const impact = this.applyImpactDamage(Math.abs(playerBefore.speedX - first.car.state.speedX), 'side');
       this.rearEndContacts.add(first.car.body);
       if (this.tryRam(first.car, impact)) return;
     }
@@ -2196,7 +2223,7 @@ export class OpenWorldScene extends Phaser.Scene {
         if (!side) continue;
         entry.car.returnFromSideImpact(entry.state, side.time, side.normalY);
         if (!this.rearEndContacts.has(entry.body)) {
-          this.applyImpactDamage(Math.abs(entry.state.speedX - playerBefore.speedX));
+          this.applyImpactDamage(Math.abs(entry.state.speedX - playerBefore.speedX), 'side');
           this.rearEndContacts.add(entry.body);
         }
         entry.after = entry.car.state;
@@ -2285,6 +2312,7 @@ export class OpenWorldScene extends Phaser.Scene {
   private playCollisionEffect(bot: Phaser.GameObjects.Image, closingKmh: number) {
     if (this.laneTutorial || this.challengeTutorial || this.isTutorialRace) return;
     const impact = getRearEndImpact(closingKmh, REAR_END_IMPACT);
+    this.movementAudio?.playImpact(impact);
     const settings = REAR_END_IMPACT[impact];
     this.cameras.main.shake(settings.cameraSeconds * 1000, settings.cameraIntensity, true);
     if (impact !== 'light') this.startCollisionShake(bot, settings);
@@ -2298,13 +2326,15 @@ export class OpenWorldScene extends Phaser.Scene {
 
   private tryRam(car: TrafficCar, impact: 'light' | 'medium' | 'strong'): boolean {
     if (this.destructionMission?.kind !== 'ram' || !car.takeRamHit(impact)) return false;
+    this.movementAudio?.play('wreckExplosion');
     this.destructionMission.destroyed++;
     return true;
   }
 
-  private applyImpactDamage(relativeSpeed: number): 'light' | 'medium' | 'strong' {
+  private applyImpactDamage(relativeSpeed: number, contact: 'side' | 'rear' = 'rear'): 'light' | 'medium' | 'strong' {
     const kmh = relativeSpeed / OPEN_WORLD_MOVEMENT_SCALE / PIXELS_PER_METER * KMH_PER_MPS;
     const impact = getRearEndImpact(kmh, REAR_END_IMPACT);
+    this.movementAudio?.playImpact(contact === 'side' ? 'medium' : impact);
     this.damageForSeverity(impact);
     return impact;
   }

@@ -41,6 +41,7 @@ export class PlayerCar {
   private draftStrength = 0;
   private performance?: CarPerformance;
   private shield = false;
+  onProtectionChange?: (effect: 'repairPickup' | 'shieldOn' | 'shieldBreak') => void;
   private shieldOutline?: Phaser.GameObjects.Graphics;
   private health = 100;
   private engineBroken = false;
@@ -165,6 +166,7 @@ export class PlayerCar {
           this.body.once(Phaser.GameObjects.Events.DESTROY, () => outline.destroy());
         }
         this.shield = true;
+        this.onProtectionChange?.('shieldOn');
         this.shieldOutline.clear().setVisible(true).lineStyle(width, REPAIR_BUFF.color, alpha)
           .strokeRoundedRect(-displayWidth / 2 - padding, -displayHeight / 2 - padding,
             displayWidth + 2 * padding, displayHeight + 2 * padding, displayHeight / 3);
@@ -173,6 +175,7 @@ export class PlayerCar {
       return;
     }
     this.health = Math.min(100, this.health + REPAIR_BUFF.health);
+    this.onProtectionChange?.('repairPickup');
     if (this.health > COLLISION_DAMAGE.smokeThreshold) {
       this.hoodSmoke?.clear();
       this.smokePuffs.length = 0;
@@ -187,6 +190,7 @@ export class PlayerCar {
   applyCollisionDamage(loss: number = COLLISION_DAMAGE.mediumLoss): void {
     if (this.shield) {
       this.clearShield();
+      this.onProtectionChange?.('shieldBreak');
       return;
     }
     if (this.engineBroken || loss <= 0) return;
